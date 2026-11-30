@@ -194,7 +194,7 @@ class G1MPMEnvCfg_PLAY(G1MPMEnvCfg):
         self.commands.base_velocity.ranges.lin_vel_x = (1.0, 1.0)
         self.commands.base_velocity.ranges.lin_vel_y = (0.0, 0.0)
         self.commands.base_velocity.ranges.ang_vel_z = (0.0, 0.0)
-        self.commands.base_velocity.rel_standing_envs = 0.9
+        self.commands.base_velocity.rel_standing_envs = 0.0
         self.commands.base_velocity.resampling_time_range = (3.0, 3.0)
         self.commands.base_velocity.resampling_time_range = (self.episode_length_s, self.episode_length_s)
 
