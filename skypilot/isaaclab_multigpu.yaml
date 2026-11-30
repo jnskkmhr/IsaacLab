@@ -1,0 +1,89 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# Multi-GPU test of the unified MPM stack on SkyPilot: every node runs 8 trainers, one per GPU.
+#
+# The workdir is the snapshot folder described in isaaclab_smoke.yaml (IsaacLab/, newton/, warp/, checkpoints/).
+#
+#   one node, 8 GPUs:
+#     sky jobs launch -n isaaclab-mpm-8gpu -y skypilot/isaaclab_multigpu.yaml --env SNAPSHOT=/path/to/snapshot
+#   two nodes, 16 GPUs:
+#     sky jobs launch -n isaaclab-mpm-2node -y skypilot/isaaclab_multigpu.yaml --num-nodes 2 \
+#       --env SNAPSHOT=/path/to/snapshot
+#
+# SkyPilot runs the same script on every node. SKYPILOT_NODE_RANK is this node's index and SKYPILOT_NODE_IPS lists
+# the nodes' addresses, the first being rank 0; they take the place of the rank and host fields of the OSMO workflow.
+name: isaaclab-mpm-multigpu
+
+workdir: ${SNAPSHOT}
+
+num_nodes: 1
+
+resources:
+  infra: k8s/akamai-rtx6k
+  accelerators: RTXPRO-6000-BLACKWELL-SERVER-EDITION:8
+  image_id: docker:nvcr.io/nvidia/isaac-lab:3.0.0-rc1
+  cpus: 64+
+  memory: 256+
+
+# The image has no sudo and its default user is not root; SkyPilot's pod setup installs packages, so run as root.
+config:
+  kubernetes:
+    pod_config:
+      spec:
+        securityContext:
+          runAsUser: 0
+          runAsGroup: 0
+
+envs:
+  SNAPSHOT: ""
+  HEADLESS: "1"
+  PYOPENGL_PLATFORM: egl
+  PYTHONUNBUFFERED: "1"
+  NVIDIA_DRIVER_CAPABILITIES: all
+  NCCL_DEBUG: WARN
+  TORCH_NCCL_ASYNC_ERROR_HANDLING: "1"
+  OMP_NUM_THREADS: "8"
+  MKL_NUM_THREADS: "8"
+  OPENBLAS_NUM_THREADS: "8"
+  UV_PYTHON: "3.12"
+  UV_PYTHON_PREFERENCE: only-managed
+  UV_PROJECT_ENVIRONMENT: /tmp/isaaclab-venv
+  UV_INSTALL_DIR: /tmp/uv
+  UV_NO_MODIFY_PATH: "1"
+  MASTER_PORT: "29400"
+  # Arguments of ``isaaclab train_multigpu`` after the distributed ones; ``--num_envs`` is per GPU.
+  ARGS: >-
+    --task IsaacContrib-Velocity-G1-29dof-MPM-Mixed --num_envs 64 --max_iterations 20 --logger tensorboard
+    --run_name sky_multigpu --checkpoint ../checkpoints/aga5ovkp_19999.pt
+    physics=solver_cfg_cache env.commands.base_velocity.rel_standing_envs=0.2 env.video_recorders=[]
+
+run: |
+  set -uo pipefail
+  unset PYTHONPATH VIRTUAL_ENV DISPLAY
+  export PATH="/tmp/uv:$PATH"
+  nodes=$(echo "$SKYPILOT_NODE_IPS" | wc -l)
+  master=$(echo "$SKYPILOT_NODE_IPS" | head -n 1)
+  [ "$nodes" -eq 1 ] && master=127.0.0.1
+  echo "node rank $SKYPILOT_NODE_RANK of $nodes, $SKYPILOT_NUM_GPUS_PER_NODE GPUs, master $master"
+  nvidia-smi --query-gpu=index,name,memory.total --format=csv
+  command -v uv >/dev/null || curl --fail --location --retry 3 https://astral.sh/uv/0.12.12/install.sh | sh
+  cd IsaacLab
+  uv sync --locked --extra rsl-rl 2>&1 | tail -3
+  log=/tmp/train_rank$SKYPILOT_NODE_RANK.log
+  start=$(date +%s)
+  uv run --no-sync isaaclab train_multigpu --rl_library rsl_rl --num_gpus "$SKYPILOT_NUM_GPUS_PER_NODE" \
+    --nnodes "$nodes" --node_rank "$SKYPILOT_NODE_RANK" --master_addr "$master" --master_port "$MASTER_PORT" \
+    $ARGS > "$log" 2>&1
+  code=$?
+  echo "RESULT rank=$SKYPILOT_NODE_RANK exit=$code seconds=$(( $(date +%s) - start ))"
+  echo "COLLECTION $(grep "Collection time" "$log" | awk '{printf "%s ", $3}')"
+  echo "LEARNING $(grep "Learning time" "$log" | awk '{printf "%s ", $3}')"
+  nvidia-smi --query-gpu=index,memory.used --format=csv,noheader | tr '\n' ' '
+  if [ $code -ne 0 ]; then
+    grep -v "Module \|took .* ms" "$log" | grep -i "error\|Traceback\|CUDA\|NCCL\|DistStore" | tail -12
+    tail -5 "$log"
+  fi
+  exit $code

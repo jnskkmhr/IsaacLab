@@ -1,0 +1,76 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# One-GPU smoke test of the unified MPM stack on SkyPilot (Kubernetes context akamai-rtx6k).
+#
+# The workdir is a snapshot folder holding IsaacLab/, newton/, warp/ (with its built libraries) and checkpoints/,
+# laid out as the uv lock expects (../newton, ../warp). Build it first, then:
+#   sky jobs launch -n isaaclab-mpm-smoke -y skypilot/isaaclab_smoke.yaml --env SNAPSHOT=/path/to/snapshot
+name: isaaclab-mpm-smoke
+
+workdir: ${SNAPSHOT}
+
+resources:
+  infra: k8s/akamai-rtx6k
+  accelerators: RTXPRO-6000-BLACKWELL-SERVER-EDITION:1
+  image_id: docker:nvcr.io/nvidia/isaac-lab:3.0.0-rc1
+  cpus: 8+
+  memory: 64+
+
+# The image has no sudo and its default user is not root; SkyPilot's pod setup installs packages, so run as root.
+config:
+  kubernetes:
+    pod_config:
+      spec:
+        securityContext:
+          runAsUser: 0
+          runAsGroup: 0
+
+envs:
+  SNAPSHOT: ""
+  HEADLESS: "1"
+  PYOPENGL_PLATFORM: egl
+  PYTHONUNBUFFERED: "1"
+  NVIDIA_DRIVER_CAPABILITIES: all
+  UV_PYTHON: "3.12"
+  UV_PYTHON_PREFERENCE: only-managed
+  UV_PROJECT_ENVIRONMENT: /tmp/isaaclab-venv
+  UV_INSTALL_DIR: /tmp/uv
+  UV_NO_MODIFY_PATH: "1"
+  ITERATIONS: "20"
+
+run: |
+  set -uo pipefail
+  unset PYTHONPATH VIRTUAL_ENV DISPLAY
+  export PATH="/tmp/uv:$PATH"
+  nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv
+  cat PROVENANCE.txt
+  command -v uv >/dev/null || curl --fail --location --retry 3 https://astral.sh/uv/0.12.12/install.sh | sh
+  cd IsaacLab
+  uv sync --locked --extra rsl-rl 2>&1 | tail -3
+  # The first CUDA calls show whether this PyTorch and Warp build support the card.
+  uv run --no-sync python -c "import torch, warp as wp; print('torch', torch.__version__, 'cuda', torch.version.cuda, 'available', torch.cuda.is_available()); x = torch.ones(4, device='cuda') * 2; print('torch on', torch.cuda.get_device_name(0), float(x.sum()), 'capability', torch.cuda.get_device_capability(0)); wp.init(); print('warp', wp.__version__, wp.get_cuda_devices())"
+  for preset in solver_cfg_no_cache solver_cfg_cache; do
+    log=/tmp/$preset.log
+    # peak memory of the GPU while this preset trains
+    (peak=0; while true; do used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1)
+      [ "$used" -gt "$peak" ] && peak=$used && echo $peak > /tmp/peak; sleep 1; done) &
+    monitor=$!
+    echo 0 > /tmp/peak
+    start=$(date +%s)
+    uv run --no-sync isaaclab train --rl_library rsl_rl \
+      --task IsaacContrib-Velocity-G1-29dof-MPM-Mixed --num_envs 64 --max_iterations $ITERATIONS --logger tensorboard \
+      --run_name sky_smoke_$preset --checkpoint ../checkpoints/aga5ovkp_19999.pt \
+      physics=$preset env.commands.base_velocity.rel_standing_envs=0.2 "env.video_recorders=[]" > "$log" 2>&1
+    code=$?
+    kill $monitor
+    echo "RESULT $preset exit=$code peak_MiB=$(cat /tmp/peak) seconds=$(( $(date +%s) - start ))"
+    echo "COLLECTION $preset $(grep "Collection time" "$log" | awk '{printf "%s ", $3}')"
+    echo "LEARNING $preset $(grep "Learning time" "$log" | awk '{printf "%s ", $3}')"
+    if [ $code -ne 0 ]; then
+      grep -v "Module \|took .* ms" "$log" | grep -i "error\|Traceback\|CUDA\|sm_\|not compatible" | tail -12
+      tail -5 "$log"
+    fi
+  done
