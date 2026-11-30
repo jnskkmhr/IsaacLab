@@ -29,7 +29,6 @@ from .env_cfg import (
     G1RewardsCfg,
     G1StreamPhysicsProxyCfg,
     G1TerminationsCfg,
-    terrain_generator_cfg,
 )
 
 
@@ -139,6 +138,9 @@ class G1MPMEnvCfg(ManagerBasedRLEnvCfg):
                 lookat=(0.0, 0.0, 0.0),
             ),
         ]
+        # Training draws no sand, only the fixed terrain mesh: no sand surface is built, and the viewer above has
+        # its particles switched off. The play configuration turns the sand surface back on.
+        self.scene.terrain.sand.render_mode = "particles"
         self.video_recorders = [
             VideoRecorderCfg(source="visualizer:newton_gl", output_dir=None, video_length=200, video_interval=2000),
             # VideoRecorderCfg(source="visualizer:newton_rtx", output_dir=None, video_length=200, video_interval=2000),
@@ -198,6 +200,7 @@ class G1MPMEnvCfg_PLAY(G1MPMEnvCfg):
                 streaming_view=False,
             )
         ]
+        self.scene.terrain.sand.render_mode = "isosurface"
         self.video_recorders = [
             # VideoRecorderCfg(source="visualizer:newton_gl", output_dir=None, video_length=200, video_interval=2000),
             VideoRecorderCfg(source="visualizer:newton_rtx", output_dir=None, video_length=1000, video_interval=2000),
