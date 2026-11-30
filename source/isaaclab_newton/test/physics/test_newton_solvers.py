@@ -425,6 +425,28 @@ def test_mpm_prepare_builder_converts_convex_meshes_before_solver_construction()
     assert isinstance(solver, SolverImplicitMPM)
 
 
+def test_mpm_prepare_builder_keeps_convex_hulls_of_bodies_that_are_not_granular_colliders():
+    """Only the hulls of the listed collider bodies and of static shapes become meshes; the rest stay convex."""
+    builder = ModelBuilder()
+    mesh = newton.Mesh(vertices=[(-1.0, -1.0, 0.0), (1.0, -1.0, 0.0), (0.0, 1.0, 0.0)], indices=[0, 1, 2])
+    shapes = {}
+    for name, body in (
+        ("link", builder.add_body(label="/World/envs/env_0/Robot/knee_link")),
+        ("object", builder.add_body(label="/World/envs/env_0/Object")),
+        ("static", -1),
+    ):
+        shapes[name] = builder.add_shape_mesh(body, mesh=mesh)
+        builder.shape_type[shapes[name]] = newton.GeoType.CONVEX_MESH
+
+    MPMSolver.prepare_builder(MPMSolverCfg(convex_collider_bodies=[r"/World/envs/env_.*/Object"]), builder)
+
+    assert builder.shape_type[shapes["link"]] == newton.GeoType.CONVEX_MESH
+    assert builder.shape_type[shapes["object"]] == newton.GeoType.MESH
+    assert builder.shape_type[shapes["static"]] == newton.GeoType.MESH
+    with pytest.raises(ValueError, match="matches no body label"):
+        MPMSolver.prepare_builder(MPMSolverCfg(convex_collider_bodies=[r".*/Sled"]), builder)
+
+
 @pytest.mark.parametrize("project_outside", [True, False])
 def test_mpm_step_projects_particles_out_of_colliders_only_when_configured(project_outside):
     calls = []
