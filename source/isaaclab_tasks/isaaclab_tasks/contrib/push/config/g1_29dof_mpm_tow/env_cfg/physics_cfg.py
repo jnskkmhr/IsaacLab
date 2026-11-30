@@ -99,8 +99,6 @@ class G1TowPhysicsCfgAllParticleActive(NewtonCfg):
                         r"/World/envs/env_.*/Robot/.*_ankle_roll_link": FOOT_CONTACT_MARGIN,
                         r"/World/envs/env_.*/Sled": FOOT_CONTACT_MARGIN,
                     },
-                    # Only the towed object may meet the sand with a convex hull; the robot's links stay convex.
-                    convex_collider_bodies=[r"/World/envs/env_.*/Sled"],
                     # One pool per anchor body. Several pools need the tile cache, which also keeps the trench
                     # the sled leaves behind.
                     streaming=StreamingCfg(

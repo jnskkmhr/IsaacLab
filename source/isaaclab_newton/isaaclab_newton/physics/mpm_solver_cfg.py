@@ -337,18 +337,3 @@ class MPMSolverCfg(NewtonSolverCfg):
     This is a manager-level stepping option and is intentionally **not** part of
     ``SolverImplicitMPM.Config``.
     """
-
-    convex_collider_bodies: list[str] | None = None
-    """Bodies whose convex-hull shapes are classified as triangle meshes for the granular solver.
-
-    Newton's implicit MPM accepts only the triangle-mesh geometry type for mesh colliders, so the convex hulls of
-    its colliders must be classified as meshes. ``None`` classifies every convex hull of the scene this way. As
-    meshes, hulls that the granular solver never sees, such as the links of a robot whose feet are primitive
-    shapes, take the mesh-against-mesh path of the rigid collision detection, which is far slower than the
-    convex path.
-
-    A list restricts the classification to the convex hulls of the bodies whose label fully matches one of its
-    regular expressions, and to static shapes; every other convex hull keeps its type. List the bodies that are
-    granular colliders by their convex hull. An empty list leaves every body's hulls convex. An expression that
-    matches no body raises an error.
-    """

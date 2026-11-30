@@ -96,7 +96,6 @@ class G1PhysicsProxyCfgAllParticleActive(NewtonCfg):
                     separate_worlds=True,
                     project_outside_colliders=False,
                     collider_margins={r"/World/envs/env_.*/Robot/.*_ankle_roll_link": FOOT_CONTACT_MARGIN},
-                    convex_collider_bodies=[],
                 ),
                 # Retaining boxes of the flat bed, or the support body of a generated sand surface.
                 bodies=[r"/World/envs/env_.*/(Sand/)?MPM(BedFloor|BedWallFront|BedWallBack|BedWallLeft|BedWallRight)"],
@@ -206,7 +205,6 @@ class G1StreamPhysicsProxyCfgAllParticleActiveNoCache(NewtonCfg):
                     separate_worlds=True,
                     project_outside_colliders=False,
                     collider_margins={r"/World/envs/env_.*/Robot/.*_ankle_roll_link": FOOT_CONTACT_MARGIN},
-                    convex_collider_bodies=[],
                     # Fixed pool of sand that follows the pelvis; the cache is not used.
                     streaming=StreamingCfg(body_names="pelvis", size=(1.2, 1.2), tile_size=0.2, margin=0.2),
                 ),
