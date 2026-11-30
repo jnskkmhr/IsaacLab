@@ -21,6 +21,7 @@ from isaaclab.managers import ManagerTermBase, RewardTermCfg, SceneEntityCfg
 from isaaclab.utils.math import euler_xyz_from_quat, quat_apply, quat_apply_inverse, yaw_quat
 
 from isaaclab_tasks.contrib.velocity.config import vel_mdp
+from isaaclab_tasks.contrib.velocity.config.vel_mdp import rough_height
 
 if TYPE_CHECKING:
     from ..streaming_mpm_env import G1MPMEnv
@@ -67,6 +68,14 @@ def base_height_above_testbed(env: G1MPMEnv, target_height: float) -> torch.Tens
     return (root_in_tray[:, 2] - env.cfg.scene.testbed.spawn.sand_bed_size[2] - target_height).square()
 
 
+def _sand_depth_offset(env: G1MPMEnv, ground_height_offset: float) -> torch.Tensor | float:
+    """Sand depth to add to a floor height: every environment in the sand-only task, the sand ones on mixed terrain."""
+    mpm_env_mask = getattr(env.scene.terrain, "mpm_env_mask", None)
+    if mpm_env_mask is None:
+        return ground_height_offset
+    return mpm_env_mask.unsqueeze(1) * ground_height_offset
+
+
 def foot_clearance_reward(
     env: G1MPMEnv,
     target_height: float,
@@ -76,18 +85,28 @@ def foot_clearance_reward(
     standing_position_foot_z: float = 0.039,
     height_sensor_cfg: SceneEntityCfg | None = None,
     ground_height_offset: float = 0.0,
+    left_sensor_cfg: SceneEntityCfg | None = None,
+    right_sensor_cfg: SceneEntityCfg | None = None,
 ) -> torch.Tensor:
-    """Reward foot clearance with the sand-depth correction only in MPM environments.
+    """Reward foot clearance above the walking surface, with the sand depth added only in MPM environments.
 
-    Arguments match :func:`vel_mdp.foot_clearance_reward`. The scanner sees the
-    supporting floor in sand environments and the walking surface in rigid ones.
-    Mixed terrain uses its sampled MPM environment mask; the sand-only task applies
-    the correction to every environment.
+    With ``left_sensor_cfg`` and ``right_sensor_cfg`` each foot is measured against the ground under that foot, as
+    in the MJWarp and RFT tasks (:func:`vel_mdp.rough_height.foot_clearance_reward`). Without them both feet are
+    measured against one height, the mean hit of ``height_sensor_cfg`` (under the pelvis) or world Z = 0; on a slope
+    that reference stays at the pelvis while the foot swings ahead of it.
+
+    The scanners see the supporting floor in sand environments and the walking surface in rigid ones. Mixed terrain
+    uses its sampled MPM environment mask; the sand-only task applies the correction to every environment.
     """
-    offset = ground_height_offset
-    mpm_env_mask = getattr(env.scene.terrain, "mpm_env_mask", None)
-    if mpm_env_mask is not None:
-        offset = mpm_env_mask.unsqueeze(1) * ground_height_offset
+    offset = _sand_depth_offset(env, ground_height_offset)
+    if left_sensor_cfg is not None and right_sensor_cfg is not None:
+        asset = env.scene[asset_cfg.name]
+        ground = rough_height.foot_ground_height(env, left_sensor_cfg, right_sensor_cfg) + offset
+        error = (
+            asset.data.body_pos_w.torch[:, asset_cfg.body_ids, 2] - ground - target_height - standing_position_foot_z
+        ).square()
+        weight = torch.tanh(tanh_mult * asset.data.body_lin_vel_w.torch[:, asset_cfg.body_ids, :2].norm(dim=-1))
+        return torch.exp(-(error * weight).sum(dim=1) / std)
     return vel_mdp.foot_clearance_reward(
         env,
         target_height=target_height,
@@ -98,6 +117,28 @@ def foot_clearance_reward(
         height_sensor_cfg=height_sensor_cfg,
         ground_height_offset=offset,
     )
+
+
+def base_height_above_surface(
+    env: G1MPMEnv,
+    target_height: float,
+    sensor_cfg: SceneEntityCfg,
+    ground_height_offset: float = 0.0,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+) -> torch.Tensor:
+    """Penalize the pelvis height against its target above the walking surface [m].
+
+    As :func:`isaaclab.envs.mdp.base_height_l2` with a height scanner, plus the sand depth in MPM environments: the
+    scanner sees the floor the sand rests on, so without the offset the target would sit that far below the one of
+    the rigid environments.
+    """
+    asset = env.scene[asset_cfg.name]
+    hits = env.scene[sensor_cfg.name].data.ray_hits_w.torch[..., 2]
+    finite = torch.isfinite(hits)
+    ground = torch.where(finite, hits, torch.zeros_like(hits)).sum(dim=1) / finite.sum(dim=1).clamp(min=1)
+    offset = _sand_depth_offset(env, ground_height_offset)
+    offset = offset.squeeze(1) if isinstance(offset, torch.Tensor) else offset
+    return torch.square(asset.data.root_pos_w.torch[:, 2] - (target_height + ground + offset))
 
 
 class feet_slide(ManagerTermBase):

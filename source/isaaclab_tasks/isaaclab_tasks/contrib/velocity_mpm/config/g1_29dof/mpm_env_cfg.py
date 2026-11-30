@@ -72,9 +72,12 @@ class G1TestbedEnvCfg(G1MPMEnvCfg):
         # The testbeds have no shared terrain: heights and foot pitch refer to the flat initial
         # sand surface, and the workspace is the bed.
         self.curriculum.terrain_levels = None  # type: ignore
+        self.rewards.base_height.func = mdp.base_height_l2
         self.rewards.base_height.params = {"target_height": 0.75}
         self.rewards.stance_foot_angle_penalty.params["height_sensor_cfg"] = None
         self.rewards.foot_clearance.params["height_sensor_cfg"] = None
+        self.rewards.foot_clearance.params["left_sensor_cfg"] = None
+        self.rewards.foot_clearance.params["right_sensor_cfg"] = None
         self.rewards.foot_clearance.params["ground_height_offset"] = 0.0
         self.terminations.terrain_out_of_bounds.func = mpm_mdp.root_outside_sand_bed
         self.terminations.terrain_out_of_bounds.params = {"margin": 0.3, "asset_cfg": SceneEntityCfg("robot")}

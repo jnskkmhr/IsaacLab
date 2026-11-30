@@ -68,9 +68,13 @@ class G1RewardsCfg:
 
     # -- base penalties
     base_height = RewTerm(
-        func=mdp.base_height_l2,
+        func=mpm_mdp.base_height_above_surface,
         weight=-10,
-        params={"target_height": 0.75, "sensor_cfg": SceneEntityCfg("height_scanner")},
+        params={
+            "target_height": 0.75,
+            "sensor_cfg": SceneEntityCfg("height_scanner"),
+            "ground_height_offset": SAND_DEPTH,
+        },
     )
     flat_orientation_l2 = RewTerm(func=mdp.flat_orientation_l2, weight=-10.0)
     lin_vel_z_l2 = RewTerm(
@@ -251,7 +255,9 @@ class G1RewardsCfg:
             "tanh_mult": 2.0,
             "asset_cfg": SceneEntityCfg("robot", body_names=".*_ankle_roll_link"),
             "standing_position_foot_z": 0.03539,
-            "height_sensor_cfg": SceneEntityCfg("height_scanner"),
+            "height_sensor_cfg": None,
+            "left_sensor_cfg": SceneEntityCfg("left_foot_scanner"),
+            "right_sensor_cfg": SceneEntityCfg("right_foot_scanner"),
             "ground_height_offset": SAND_DEPTH,
         },
     )

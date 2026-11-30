@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 __all__ = [
+    "base_height_above_surface",
     "base_height_above_testbed",
     "break_contact_penalty",
     "randomize_mpm_material",
@@ -44,6 +45,7 @@ from .observations import (
     terrain_material_parameters,
 )
 from .rewards import (
+    base_height_above_surface,
     base_height_above_testbed,
     break_contact_penalty,
     feet_air_time_positive_biped,

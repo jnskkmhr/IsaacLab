@@ -125,6 +125,14 @@ class G1MPMSceneCfg(InteractiveSceneCfg):
         mesh_prim_paths=["/World/ground"],
         global_world_only=True,
     )
+    # One ray straight down from each ankle, as in the MJWarp and RFT tasks: the swing-foot reward measures each
+    # foot against the ground under that foot, not against the ground under the pelvis. Like the pelvis scanner,
+    # the rays hit the floor the sand rests on; the rewards add the sand depth in sand environments.
+    left_foot_scanner = height_scanner.replace(
+        prim_path="{ENV_REGEX_NS}/Robot/.*left_ankle_roll_link",
+        pattern_cfg=patterns.GridPatternCfg(resolution=0.1, size=(0.0, 0.0)),
+    )
+    right_foot_scanner = left_foot_scanner.replace(prim_path="{ENV_REGEX_NS}/Robot/.*right_ankle_roll_link")
 
     sand: MPMObjectCfg | None = None
 
