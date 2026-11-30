@@ -28,3 +28,14 @@ gym.register(
         "rsl_rl_cfg_entry_point": f"{__name__}.agents.rsl_rl_ppo_cfg:G1TowPPORunnerCfg",
     },
 )
+
+# The rough tow task with a towed object that differs between environments: a box, a sphere or a wheel.
+gym.register(
+    id="IsaacContrib-Tow-Rough-Objects-G1-29dof-Rigid",
+    entry_point=f"{__name__}.tow_rough_objects_env:G1RigidTowRoughObjectsEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.tow_rough_objects_env_cfg:G1TowRoughObjectsEnvCfg",
+        "rsl_rl_cfg_entry_point": f"{__name__}.agents.rsl_rl_ppo_cfg:G1TowPPORunnerCfg",
+    },
+)
