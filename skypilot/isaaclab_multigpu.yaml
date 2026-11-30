@@ -71,7 +71,8 @@ run: |
   nvidia-smi --query-gpu=index,name,memory.total --format=csv
   command -v uv >/dev/null || curl --fail --location --retry 3 https://astral.sh/uv/0.12.12/install.sh | sh
   cd IsaacLab
-  uv sync --locked --extra rsl-rl 2>&1 | tail -3
+  uv sync --locked --extra rsl-rl > /tmp/uv_sync.log 2>&1 || { tail -30 /tmp/uv_sync.log; echo "RESULT uv sync failed"; exit 1; }
+  tail -3 /tmp/uv_sync.log
   log=/tmp/train_rank$SKYPILOT_NODE_RANK.log
   start=$(date +%s)
   uv run --no-sync isaaclab train_multigpu --rl_library rsl_rl --num_gpus "$SKYPILOT_NUM_GPUS_PER_NODE" \
