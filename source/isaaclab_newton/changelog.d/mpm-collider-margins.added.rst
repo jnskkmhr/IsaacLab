@@ -1,0 +1,1 @@
+* Added :attr:`~isaaclab_newton.physics.MPMSolverCfg.collider_margins`, a per-body (regular expression) collider margin applied to the particles only, which leaves the authored shape margin used by the rigid contact and by solvers such as MJWarp untouched.
