@@ -1,0 +1,76 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# VAE teacher, then TCN student initialised from that teacher, on one 4-GPU machine (1024 environments per GPU, 4096 in
+# total). The student starts only after the teacher finishes and loads the teacher's last checkpoint.
+# With TEACHER_RUN set, the teacher stage is skipped and the student loads that W&B run's last checkpoint.
+# With STUDENT_TASK empty, only the teacher is trained.
+# Launch through ``skypilot/launch.sh``.
+
+name: g1-distillation
+
+resources:
+  # The name is the one ``sky gpus list --infra kubernetes/akamai-rtx6k`` reports.
+  accelerators: RTXPRO-6000-BLACKWELL-SERVER-EDITION:4
+  disk_size: 200
+
+workdir: .
+
+envs:
+  NUM_GPUS: 4
+  NUM_ENVS: 1024  # per GPU
+  SEED: 42
+  WANDB_PROJECT: gm_loco_ral
+  TEACHER_TASK: IsaacContrib-Velocity-Flat-G1-29dof-SoftContact-Teacher-Newton
+  STUDENT_TASK: IsaacContrib-Velocity-Flat-G1-29dof-SoftContact-Student-Newton
+  TEACHER_EXPERIMENT: g1_29dof_soft_vae_teacher  # log folder of the teacher task, where the student finds its checkpoint
+  RUN_PREFIX: distillation  # W&B run names are <prefix>-teacher and <prefix>-student
+  TEACHER_RUN: ""  # W&B run id of a trained teacher in WANDB_PROJECT; when set, only the student is trained
+  OVERRIDES: ""  # space-separated Hydra overrides for both stages, e.g. env.rewards.foot_clearance.params.base_target_height=0.05
+
+secrets:
+  WANDB_API_KEY: null
+
+setup: bash skypilot/setup.sh
+
+run: |
+  set -euo pipefail
+  export PATH="$HOME/.local/bin:$PATH"
+  export WANDB_API_KEY
+  train=scripts/reinforcement_learning/train_multigpu.py
+  overrides=()
+  if [ -n "$OVERRIDES" ]; then read -r -a overrides <<< "$OVERRIDES"; fi
+  echo "Teacher task: $TEACHER_TASK | student task: ${STUDENT_TASK:-none (teacher only)}"
+
+  # --no-sync keeps the rsl_rl fork that compositional-rsl-rl installs in place of the locked one.
+  if [ -z "$TEACHER_RUN" ]; then
+    uv run --no-sync python $train --rl_library rsl_rl --num_gpus "$NUM_GPUS" --task "$TEACHER_TASK" \
+      --num_envs "$NUM_ENVS" --seed "$SEED" --logger wandb --log_project_name "$WANDB_PROJECT" --run_name "$RUN_PREFIX-teacher" \
+      --viz newton_gl --video "${overrides[@]}"
+    teacher_run=$(ls -dt logs/rsl_rl/"$TEACHER_EXPERIMENT"/*/ | head -n 1)
+  else
+    teacher_run=logs/teacher_"$TEACHER_RUN"/
+    uv run --no-sync python skypilot/fetch_checkpoint.py "$WANDB_PROJECT/$TEACHER_RUN" "$teacher_run"
+  fi
+
+  if [ -z "$STUDENT_TASK" ]; then
+    echo "No student task: stopping after the teacher."
+    exit 0
+  fi
+
+  # Newest checkpoint of the teacher run.
+  teacher_ckpt=$(ls "$teacher_run"model_*.pt | sort -V | tail -n 1)
+  echo "Student initialised from $teacher_ckpt"
+
+  # No video for the student: it is evaluated from its checkpoints.
+  uv run --no-sync python $train --rl_library rsl_rl --num_gpus "$NUM_GPUS" --task "$STUDENT_TASK" \
+    --num_envs "$NUM_ENVS" --seed "$SEED" --logger wandb --log_project_name "$WANDB_PROJECT" --run_name "$RUN_PREFIX-student" \
+    "${overrides[@]}" \
+    "agent.networks.teacher_encoder.pretrained_cfg.path=$teacher_ckpt" \
+    "agent.networks.teacher_policy.pretrained_cfg.path=$teacher_ckpt" \
+    "agent.networks.actor.pretrained_cfg.path=$teacher_ckpt" \
+    "agent.networks.critic.pretrained_cfg.path=$teacher_ckpt" \
+    "agent.networks.student_decoder.pretrained_cfg.path=$teacher_ckpt" \
+    "agent.networks.teacher_decoder.pretrained_cfg.path=$teacher_ckpt"

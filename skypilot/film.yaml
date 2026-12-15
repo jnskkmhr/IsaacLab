@@ -1,0 +1,43 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# One single-stage compositional PPO run on one 4-GPU machine (1024 environments per GPU, 4096 in total): the FiLM
+# policy with its own ground estimator.
+#
+#   sky jobs launch skypilot/film.yaml -n g1-film --secret WANDB_API_KEY --env RUN_NAME=film
+
+name: g1-film
+
+resources:
+  # The name is the one ``sky gpus list --infra kubernetes/akamai-rtx6k`` reports.
+  accelerators: RTXPRO-6000-BLACKWELL-SERVER-EDITION:4
+  disk_size: 200
+
+workdir: .
+
+envs:
+  NUM_GPUS: 4
+  NUM_ENVS: 1024  # per GPU
+  SEED: 42
+  WANDB_PROJECT: gm_loco_ral
+  TASK: IsaacContrib-Velocity-Flat-G1-29dof-SoftContact-FiLM-Newton
+  RUN_NAME: film
+  OVERRIDES: ""  # space-separated Hydra overrides, e.g. agent.max_iterations=5000
+
+secrets:
+  WANDB_API_KEY: null
+
+setup: bash skypilot/setup.sh
+
+run: |
+  set -euo pipefail
+  export PATH="$HOME/.local/bin:$PATH"
+  export WANDB_API_KEY
+  overrides=()
+  if [ -n "$OVERRIDES" ]; then read -r -a overrides <<< "$OVERRIDES"; fi
+  # --no-sync keeps the rsl_rl fork that compositional-rsl-rl installs in place of the locked one.
+  uv run --no-sync python scripts/reinforcement_learning/train_multigpu.py --rl_library rsl_rl --num_gpus "$NUM_GPUS" \
+    --task "$TASK" --num_envs "$NUM_ENVS" --seed "$SEED" --logger wandb --log_project_name "$WANDB_PROJECT" \
+    --run_name "$RUN_NAME" --viz newton_gl --video "${overrides[@]}"

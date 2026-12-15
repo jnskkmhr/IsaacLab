@@ -1,0 +1,31 @@
+# SkyPilot uses this file instead of .gitignore when syncing the workdir. The repository keeps its USD assets
+# (robot models) even though .gitignore lists *.usd*, so they must be uploaded.
+.git/
+.venv/
+**/.venv/
+.serena/
+**/__pycache__/
+**/*.pyc
+**/*.egg-info/
+**/*.so
+**/*.log*
+**/.ruff_cache/
+**/.pytest_cache/
+**/logs/*
+**/outputs/*
+**/output/*
+**/videos/*
+**/wandb/*
+**/runs/*
+**/recordings/*
+docs/_build/
+_isaac_sim*
+_build
+/datasets/
+/.pretrained_checkpoints/
+
+# Local checkpoints and papers are not needed by PPO runs.
+eval_ckpt/
+ppo_ckpt/
+teacher_ckpt_*/
+*.pdf

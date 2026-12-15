@@ -1,0 +1,44 @@
+# Copyright (c) 2022-2026, The Isaac Lab Project Developers (https://github.com/isaac-sim/IsaacLab/blob/main/CONTRIBUTORS.md).
+# All rights reserved.
+#
+# SPDX-License-Identifier: BSD-3-Clause
+
+# One flat-terrain PPO run of the G1 29-DoF velocity task on 4 GPUs: 1024 environments per GPU, 4096 in total.
+# Launch through ``skypilot/launch.sh``.
+#
+#   sky jobs launch skypilot/ppo.yaml -n g1-rft-3d --secret WANDB_API_KEY \
+#     --env TASK=IsaacContrib-Velocity-Flat-G1-29dof-SoftContact --env RUN_NAME=ppo-3d-rft
+
+name: g1-ppo
+
+resources:
+  # The name is the one ``sky gpus list --infra kubernetes/akamai-rtx6k`` reports.
+  accelerators: RTXPRO-6000-BLACKWELL-SERVER-EDITION:4
+  disk_size: 200
+
+workdir: .
+
+envs:
+  TASK: IsaacContrib-Velocity-Flat-G1-29dof-SoftContact
+  PRESET: ""  # contact-model preset: rft_3d (default), rft_2d, cone_drft_multipoint; empty for the rigid task
+  OVERRIDES: ""  # space-separated Hydra overrides, e.g. env.scene.terrain.max_init_terrain_level=5
+  RUN_NAME: ppo-3d-rft
+  NUM_GPUS: 4
+  NUM_ENVS: 1024  # per GPU
+  SEED: 42
+  WANDB_PROJECT: gm_loco_ral
+
+secrets:
+  WANDB_API_KEY: null
+
+setup: bash skypilot/setup.sh
+
+run: |
+  export PATH="$HOME/.local/bin:$PATH"
+  export WANDB_API_KEY
+  args=(--rl_library rsl_rl --num_gpus "$NUM_GPUS" --task "$TASK" --num_envs "$NUM_ENVS" --seed "$SEED"
+        --logger wandb --log_project_name "$WANDB_PROJECT" --run_name "$RUN_NAME"
+        --viz newton_gl --video)
+  if [ -n "$PRESET" ]; then args+=("presets=$PRESET"); fi
+  if [ -n "$OVERRIDES" ]; then read -r -a overrides <<< "$OVERRIDES"; args+=("${overrides[@]}"); fi
+  uv run --extra rsl-rl --extra wandb --extra video isaaclab train_multigpu "${args[@]}"
