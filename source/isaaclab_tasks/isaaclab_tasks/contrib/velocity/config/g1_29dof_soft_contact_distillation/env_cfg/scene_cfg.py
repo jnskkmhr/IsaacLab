@@ -3,12 +3,11 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab_physx.sim.spawners.materials import PhysxRigidBodyMaterialCfg
-
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg, AssetBaseCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg
+from isaaclab.sim import RigidBodyMaterialCfg
 from isaaclab.terrains import MeshPlaneTerrainCfg, TerrainGeneratorCfg, TerrainImporterCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.assets import ISAAC_NUCLEUS_DIR
@@ -18,17 +17,18 @@ from isaaclab_assets import UNITREE_G1_29DOF_BOX_FOOT_CFG
 
 @configclass
 class G1SceneCfg(InteractiveSceneCfg):
-    robot: ArticulationCfg = UNITREE_G1_29DOF_BOX_FOOT_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
+    robot: ArticulationCfg = UNITREE_G1_29DOF_BOX_FOOT_CFG.replace(
+        prim_path="{ENV_REGEX_NS}/Robot",
+        init_state=UNITREE_G1_29DOF_BOX_FOOT_CFG.init_state.replace(pos=(0.0, 0.0, 0.76)),
+    )
     terrain = TerrainImporterCfg(
         prim_path="/World/ground",
         terrain_type="generator",
         collision_group=-1,
         max_init_terrain_level=0,
-        physics_material=PhysxRigidBodyMaterialCfg(
+        physics_material=RigidBodyMaterialCfg(
             static_friction=1.0,
             dynamic_friction=1.0,
-            friction_combine_mode="multiply",
-            restitution_combine_mode="multiply",
         ),
         terrain_generator=TerrainGeneratorCfg(
             size=(8.0, 8.0),
@@ -38,8 +38,8 @@ class G1SceneCfg(InteractiveSceneCfg):
             curriculum=True,
             use_cache=False,
             sub_terrains={
-                "hard_ground": MeshPlaneTerrainCfg(proportion=0.5, ground_height_range=(0.0, 0.0)),
-                "soft_ground": MeshPlaneTerrainCfg(proportion=0.5, ground_height_range=(0.0, -0.12)),
+                "hard_ground": MeshPlaneTerrainCfg(size=(8.0, 8.0), proportion=0.5, ground_height_range=(0.0, 0.0)),
+                "soft_ground": MeshPlaneTerrainCfg(size=(8.0, 8.0), proportion=0.5, ground_height_range=(0.0, -0.4)),
             },
         ),
     )
@@ -48,7 +48,7 @@ class G1SceneCfg(InteractiveSceneCfg):
         history_length=3,
         track_air_time=True,
         update_period=0.005,
-        force_threshold=1.0,
+        force_threshold=5.0,
     )
     sky_light = AssetBaseCfg(
         prim_path="/World/skyLight",

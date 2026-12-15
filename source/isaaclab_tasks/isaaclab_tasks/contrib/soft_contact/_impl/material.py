@@ -14,7 +14,6 @@ from dataclasses import MISSING
 
 from isaaclab.utils.configclass import configclass
 
-
 """
 2D RFT material parameters.
 """
@@ -121,12 +120,13 @@ class PoppySeedCPCfg(MaterialCfg):
     static_friction_coef: float = 1.0  # TODO remove
     dynamic_friction_coef: float = 0.5
 
-    kf: float = 10.0 # tangential force gain (ft = -k*vt)
+    kf: float = 10.0  # tangential force gain (ft = -k*vt)
 
     # horizontal stroke resistive force model parameters
     kh: float = 50.0
     beta_d: float = 0.5
     bh: float = 1.0
+
 
 @configclass
 class GenericMaterialCfg(MaterialCfg):
@@ -151,7 +151,7 @@ class GenericMaterialCfg(MaterialCfg):
     static_friction_coef: float = 1.0  # TODO remove
     dynamic_friction_coef: float = 0.5
 
-    kf: float = 100.0 # tangential force gain (ft = -k*vt)
+    kf: float = 100.0  # tangential force gain (ft = -k*vt)
 
     # horizontal stroke resistive force model parameters
     kh: float = 50.0
@@ -252,7 +252,8 @@ class Material3DRFTCfg:
     dynamic_friction_coef: float = 0.3
     mu_int: float = 0.3  # media internal friction coefficient
     rho_c: float = 3000.0  # critical media density (effective media density = packing fraction * grain density)
-    kf: float = 10.0 # tangential force gain (ft = -k*vt)
+    kf: float = 10.0  # tangential force gain (ft = -k*vt)
+
 
 """
 ConeDRFT (granular jammed-cone) contact model parameters.
@@ -283,6 +284,8 @@ class ConeDRFTCfg:
     c_g:   surrounding-mass scaling factor (scales added mass).
     c_d:   inertial drag scaling factor.
     eps_f: plastic-deformation offset (m); force turns off once the foot lifts past this from z_max.
+    plastic_unloading: apply that cut-off. False keeps the depth-dependent force while a contact point rises
+        (reversible ground) and limits the inertial drag to penetration.
     enable_added_mass: include the M * I_flat * z_ddot term (uses finite-difference acceleration).
     enable_ema_filter: apply the anti-drift EMA on the normal force (S16).
     dynamic_friction_coef, kf: Coulomb tangential model, ft = min(mu * fz, kf * vt).
@@ -296,37 +299,38 @@ class ConeDRFTCfg:
     sigma_cone: float = MISSING  # type: ignore  # conical-surface resistive stress (N/m^3)
 
     # cone geometry / granular material
-    nu: float = MISSING     # type: ignore  # recruitment rate
+    nu: float = MISSING  # type: ignore  # recruitment rate
     theta: float = MISSING  # type: ignore  # shear band angle (rad)
-    phi: float = MISSING    # type: ignore  # packing ratio (volume fraction)
-    rho: float = MISSING    # type: ignore  # grain density (kg/m^3)
-    c_g: float = MISSING    # type: ignore  # surrounding-mass scaling factor
-    c_d: float = MISSING    # type: ignore  # inertial drag scaling factor
+    phi: float = MISSING  # type: ignore  # packing ratio (volume fraction)
+    rho: float = MISSING  # type: ignore  # grain density (kg/m^3)
+    c_g: float = MISSING  # type: ignore  # surrounding-mass scaling factor
+    c_d: float = MISSING  # type: ignore  # inertial drag scaling factor
 
     # plastic deformation / numerical
     eps_f: float = 1.0e-4
+    plastic_unloading: bool = True
     enable_added_mass: bool = False
     enable_ema_filter: bool = True
 
     # friction
-    static_friction_coef: float = MISSING   # type: ignore # TODO remove
-    dynamic_friction_coef: float = MISSING   # type: ignore
+    static_friction_coef: float = MISSING  # type: ignore # TODO remove
+    dynamic_friction_coef: float = MISSING  # type: ignore
     kf: float = MISSING  # type: ignore # tangential force gain (ft = -k*vt)
 
 
 @configclass
 class DefaultConeDRFTCfg(ConeDRFTCfg):
     # depth-dependent stiffness — default terrain parameters (poppy-seed-like, S-material range)
-    sigma_flat: float = 5.0e6   # N/m^3  (paper randomizes ~[1, 10] MN/m^3)
-    sigma_cone: float = 0.4e6   # N/m^3  (paper randomizes ~[0.15, 0.6] MN/m^3)
+    sigma_flat: float = 5.0e6  # N/m^3  (paper randomizes ~[1, 10] MN/m^3)
+    sigma_cone: float = 0.4e6  # N/m^3  (paper randomizes ~[0.15, 0.6] MN/m^3)
 
     # cone geometry / granular material
     nu: float = 1.0
-    theta: float = 0.5236       # 30 deg shear band angle (rad)
-    phi: float = 0.6            # packing ratio (volume fraction)
-    rho: float = 638.0          # grain density (kg/m^3), poppy seeds
-    c_g: float = 1.0            # surrounding mass scaling factor
-    c_d: float = 1.0            # inertial drag scaling factor
+    theta: float = 0.5236  # 30 deg shear band angle (rad)
+    phi: float = 0.6  # packing ratio (volume fraction)
+    rho: float = 638.0  # grain density (kg/m^3), poppy seeds
+    c_g: float = 1.0  # surrounding mass scaling factor
+    c_d: float = 1.0  # inertial drag scaling factor
 
     eps_f: float = 1.0e-4
     enable_added_mass: bool = False
@@ -334,7 +338,7 @@ class DefaultConeDRFTCfg(ConeDRFTCfg):
 
     static_friction_coef: float = 1.0
     dynamic_friction_coef: float = 0.5
-    kf: float = 10.0 # tangential force gain (ft = -k*vt)
+    kf: float = 10.0  # tangential force gain (ft = -k*vt)
 
 
 """
@@ -365,8 +369,8 @@ class SpringDamperCfg:
 
 @configclass
 class DefaultSpringDamperCfg(SpringDamperCfg):
-    k: float = 1.0e5   # N/m^3  (soft ground, similar order to granular media)
-    b: float = 1.0e3   # N*s/m^3
+    k: float = 1.0e5  # N/m^3  (soft ground, similar order to granular media)
+    b: float = 1.0e3  # N*s/m^3
     static_friction_coef: float = 1.0
     dynamic_friction_coef: float = 0.5
-    kf: float = 10.0   # N*s/m
+    kf: float = 10.0  # N*s/m

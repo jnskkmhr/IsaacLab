@@ -77,7 +77,8 @@ def foot_clearance_reward(
         standing_position_foot_z: Standing foot body-origin height above the ground [m].
         height_sensor_cfg: Ray caster providing world-space ground hits. Without a sensor,
             the ground reference is world Z = 0, matching the existing reward.
-        ground_height_offset: Optional offset to the ground height [m]. This is useful for accounting for additional layers
+        ground_height_offset: Optional offset to the ground height [m]. This is useful for accounting for additional
+            layers
             such as sand or other terrain features above the base ground level.
 
     Returns:

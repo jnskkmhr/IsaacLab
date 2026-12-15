@@ -12,8 +12,6 @@ from .collider_torch import ColliderTorch
 from .material import Material3DRFTCfg, MaterialCfg, PoppySeedCPCfg, PoppySeedLPCfg
 from .soft_contact_model_data import SoftContactData
 
-
-
 """
 2D RFT with dynamic inertial modification (DRFT) + exponential moving average filtering.
 """
@@ -174,9 +172,9 @@ class RFT_2D:
         self._data.current_air_time = torch.zeros((self.num_envs, self.num_bodies), device=self.device)
         self._data.last_contact_time = torch.zeros((self.num_envs, self.num_bodies), device=self.device)
         self._data.current_contact_time = torch.zeros((self.num_envs, self.num_bodies), device=self.device)
-        self._data.is_sensor_active = torch.zeros((self.num_envs, self.num_bodies), dtype=torch.bool, device=self.device)
-
-
+        self._data.is_sensor_active = torch.zeros(
+            (self.num_envs, self.num_bodies), dtype=torch.bool, device=self.device
+        )
 
     """
     properties.
@@ -263,7 +261,9 @@ class RFT_2D:
         """
         self.mu_int[env_ids] = mu_int
 
-    def update_material_density(self, env_ids: torch.Tensor, packing_density: torch.Tensor, bulk_density: torch.Tensor) -> None:
+    def update_material_density(
+        self, env_ids: torch.Tensor, packing_density: torch.Tensor, bulk_density: torch.Tensor
+    ) -> None:
         """
         Update material density for each env.
         This can be triggered by event manager.
@@ -371,7 +371,9 @@ class RFT_2D:
             self._history_step_counter += 1
             if self._history_step_counter >= self.history_logging_decimation:
                 self._history_step_counter = 0
-                self._data.net_forces_w_history[env_ids] = self._data.net_forces_w_history[env_ids].roll(shifts=1, dims=1)  # type: ignore
+                self._data.net_forces_w_history[env_ids] = self._data.net_forces_w_history[env_ids].roll(
+                    shifts=1, dims=1
+                )  # type: ignore
                 self._data.net_forces_w_history[env_ids, 0] = self._data.net_forces_w[env_ids]  # type: ignore
 
                 self._data.force_matrix_w_history[env_ids] = self._data.force_matrix_w_history[env_ids].roll(
@@ -472,7 +474,8 @@ class RFT_2D:
         reflection_matrix = (1 - 2 * (ndotr < 0).float()).unsqueeze(-1)
         n_rtz = n_rtz * reflection_matrix
         self.contact_point_tilt_angle = -torch.acos(n_rtz[:, :, :, 2]) + torch.pi * (n_rtz[:, :, :, 2] < 0).float()
-        # self.contact_point_tilt_angle = torch.nan_to_num(self.contact_point_tilt_angle, nan=0.0, posinf=0.0, neginf=0.0)
+        # self.contact_point_tilt_angle = torch.nan_to_num(self.contact_point_tilt_angle, nan=0.0, posinf=0.0,
+        # neginf=0.0)
 
         # step4: compute resistive force per contact points
         f_normal = self._get_normal_force(
@@ -515,7 +518,8 @@ class RFT_2D:
         Args:
             foot_pos: contact point position in global frame. (num_envs, num_bodies*num_contact_points, 3)
             foot_velocity: contact point velocity in global frame. (num_envs, num_bodies*num_contact_points, 3)
-            foot_velocity_prev: contact point velocity at previous time step in global frame. (num_envs, num_bodies*num_contact_points, 3)
+            foot_velocity_prev: contact point velocity at previous time step in global frame. (num_envs,
+                num_bodies*num_contact_points, 3)
             beta: intrusion angle (pitch) of contact point. (num_envs, num_bodies*num_contact_points)
             gamma: intrusion direction angle of contact point. (num_envs, num_bodies*num_contact_points)
         Returns:
@@ -562,7 +566,7 @@ class RFT_2D:
         vt_dir = v[:, :, :2] / (vt_norm.unsqueeze(2) + 1e-6)
 
         # Coulomb friction
-        # (see https://github.com/newton-physics/newton/blob/main/newton/_src/solvers/semi_implicit/kernels_contact.py L537-L543)
+        # (see newton/_src/solvers/semi_implicit/kernels_contact.py L537-L543 in the Newton repository)
         ft = torch.minimum(
             self.dynamic_friction_coef.unsqueeze(1) * fn, self.kf.unsqueeze(1) * vt_norm
         )  # (num_envs, num_bodies*num_contact_points)
@@ -606,12 +610,12 @@ class RFT_2D:
 
         # calculate alpha_x
         alpha_x = torch.zeros_like(beta)
-        alpha_x += self.cfg.C01 * torch.sin(2 * torch.pi * (1 * gamma / (2 * torch.pi)))  # C01
-        alpha_x += self.cfg.C11 * torch.sin(2 * torch.pi * (1 * beta / (torch.pi) + 1 * gamma / (2 * torch.pi)))  # C11
-        alpha_x += self.cfg.C_11 * torch.sin(
+        alpha_x += self.cfg.C01 * torch.cos(2 * torch.pi * (1 * gamma / (2 * torch.pi)))  # C01
+        alpha_x += self.cfg.C11 * torch.cos(2 * torch.pi * (1 * beta / (torch.pi) + 1 * gamma / (2 * torch.pi)))  # C11
+        alpha_x += self.cfg.C_11 * torch.cos(
             2 * torch.pi * (-1 * beta / (torch.pi) + 1 * gamma / (2 * torch.pi))
         )  # C-11
-        alpha_x += self.cfg.D10 * torch.cos(2 * torch.pi * (1 * beta / (torch.pi)))  # D10
+        alpha_x += self.cfg.D10 * torch.sin(2 * torch.pi * (1 * beta / (torch.pi)))  # D10
 
         return alpha_x, alpha_z
 
@@ -622,7 +626,8 @@ class RFT_2D:
 
         Args:
             velocity: contact point velocity in global frame. (num_envs, num_bodies*num_contact_points, 3)
-            velocity_prev: contact point velocity at previous time step in global frame. (num_envs, num_bodies*num_contact_points, 3)
+            velocity_prev: contact point velocity at previous time step in global frame. (num_envs,
+                num_bodies*num_contact_points, 3)
             depth: contact point penetration depth. (num_envs, num_bodies*num_contact_points)
         """
         coef = 0.8  # smoothing coefficient
@@ -820,9 +825,9 @@ class RFT_3D:
         self._data.current_air_time = torch.zeros((self.num_envs, self.num_bodies), device=self.device)
         self._data.last_contact_time = torch.zeros((self.num_envs, self.num_bodies), device=self.device)
         self._data.current_contact_time = torch.zeros((self.num_envs, self.num_bodies), device=self.device)
-        self._data.is_sensor_active = torch.zeros((self.num_envs, self.num_bodies), dtype=torch.bool, device=self.device)
-
-
+        self._data.is_sensor_active = torch.zeros(
+            (self.num_envs, self.num_bodies), dtype=torch.bool, device=self.device
+        )
 
     """
     properties.
@@ -910,7 +915,9 @@ class RFT_3D:
         """
         self.mu_int[env_ids] = mu_int  # can be 0.2 - 1.0
 
-    def update_material_density(self, env_ids: torch.Tensor, packing_density: torch.Tensor, bulk_density: torch.Tensor) -> None:
+    def update_material_density(
+        self, env_ids: torch.Tensor, packing_density: torch.Tensor, bulk_density: torch.Tensor
+    ) -> None:
         """
         Update material density for each env.
         This can be triggered by event manager.
@@ -1015,7 +1022,9 @@ class RFT_3D:
             self._history_step_counter += 1
             if self._history_step_counter >= self.history_logging_decimation:
                 self._history_step_counter = 0
-                self._data.net_forces_w_history[env_ids] = self._data.net_forces_w_history[env_ids].roll(shifts=1, dims=1)  # type: ignore
+                self._data.net_forces_w_history[env_ids] = self._data.net_forces_w_history[env_ids].roll(
+                    shifts=1, dims=1
+                )  # type: ignore
                 self._data.net_forces_w_history[env_ids, 0] = self._data.net_forces_w[env_ids]  # type: ignore
 
                 self._data.force_matrix_w_history[env_ids] = self._data.force_matrix_w_history[env_ids].roll(
@@ -1052,7 +1061,6 @@ class RFT_3D:
             self._data.current_contact_time[env_ids] + elapsed_time.unsqueeze(-1),
             0.0,  # type: ignore
         )
-
 
     """
     helper functions.
@@ -1174,7 +1182,8 @@ class RFT_3D:
         Args:
             foot_pos: contact point position in global frame. (num_envs, num_bodies*num_contact_points, 3)
             foot_velocity: contact point velocity in global frame. (num_envs, num_bodies*num_contact_points, 3)
-            foot_velocity_prev: contact point velocity at previous time step in global frame. (num_envs, num_bodies*num_contact_points, 3)
+            foot_velocity_prev: contact point velocity at previous time step in global frame. (num_envs,
+                num_bodies*num_contact_points, 3)
             beta: intrusion angle (pitch) of contact point. (num_envs, num_bodies*num_contact_points)
             gamma: intrusion direction angle of contact point. (num_envs, num_bodies*num_contact_points)
         Returns:
@@ -1230,7 +1239,9 @@ class RFT_3D:
 
         # compute force by multiplying depth, area, stiffness
         # force_vec = alpha * depth[:, :, None] * dA * is_contact[:, :, None] * intrusion_mask[:, :, None]
-        force_vec = alpha * depth[:, :, None] * dA[None, :, None] * is_contact[:, :, None]  # more consistent with original paper
+        force_vec = (
+            alpha * depth[:, :, None] * dA[None, :, None] * is_contact[:, :, None]
+        )  # more consistent with original paper
 
         # NOTE: orthogonal base is {x, y, z} here.
         force = (
@@ -1301,7 +1312,8 @@ class RFT_3D:
 
         Args:
             velocity: contact point velocity in global frame. (num_envs, num_bodies*num_contact_points, 3)
-            velocity_prev: contact point velocity at previous time step in global frame. (num_envs, num_bodies*num_contact_points, 3)
+            velocity_prev: contact point velocity at previous time step in global frame. (num_envs,
+                num_bodies*num_contact_points, 3)
             depth: contact point penetration depth. (num_envs, num_bodies*num_contact_points)
         """
         coef = 0.8  # smoothing coefficient

@@ -3,12 +3,20 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import isaaclab.envs.mdp as mdp
-from isaaclab.utils import configclass
+"""Actions of the teacher and student: 29-joint position targets and the analytical 3D RFT foot-force callback.
+
+The policy outputs only the mirrored joint-position targets. The RFT callback has no policy action dimensions; it
+applies resistive-force-theory forces to the ankle-roll links from their penetration into the terrain.
+"""
+
+from isaaclab.utils.configclass import configclass
+
+from isaaclab_contrib.mdp import MirrorActionTermCfg, MirrorJointPositionActionCfg, mirror_identity
 
 from isaaclab_tasks.contrib.soft_contact import BoxColliderCfg, PhysicsCallbackActionCfg
+from isaaclab_tasks.contrib.velocity.config.g1_29dof_rigid.mdp import symmetry
 
-JOINT_NAMES = [
+ACTIVE_JOINT = [
     "left_hip_pitch_joint",
     "left_hip_roll_joint",
     "left_hip_yaw_joint",
@@ -42,16 +50,32 @@ JOINT_NAMES = [
 
 
 @configclass
+class MirroredPhysicsCallbackActionCfg(PhysicsCallbackActionCfg, MirrorActionTermCfg):
+    """The RFT callback has zero policy-action dimensions; its empty action is invariant."""
+
+    mirror = mirror_identity
+
+
+@configclass
 class G1ActionsCfg:
-    joint_pos = mdp.JointPositionActionCfg(
-        asset_name="robot", joint_names=JOINT_NAMES, scale=0.25, use_default_offset=True, preserve_order=True
+    """Action specifications for the MDP."""
+
+    joint_pos = MirrorJointPositionActionCfg(
+        mirror=symmetry.mirror_g1_joints,
+        mirror_params={"joint_names": ACTIVE_JOINT},
+        asset_name="robot",
+        joint_names=ACTIVE_JOINT,
+        scale=0.25,
+        use_default_offset=True,
+        preserve_order=True,
     )
-    physics_callback = PhysicsCallbackActionCfg(
+    # Analytical 3D resistive force theory (Warp): the ``rft_3d`` contact model of the flat PPO task.
+    physics_callback = MirroredPhysicsCallbackActionCfg(
         asset_name="robot",
         body_names=[".*_ankle_roll_link"],
         backend="3D-warp",
         enable_ema_filter=False,
-        contact_threshold=40.0,
+        contact_threshold=5.0,
         contact_data_history_length=10,
         history_logging_decimation=10,
         debug_vis=False,

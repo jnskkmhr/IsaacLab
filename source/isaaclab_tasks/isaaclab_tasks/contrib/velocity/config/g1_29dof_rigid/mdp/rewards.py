@@ -26,6 +26,8 @@ from isaaclab.utils.string import resolve_matching_names_values
 
 from isaaclab_tasks.contrib.velocity.config import vel_mdp
 
+from .observations import foot_contact
+
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 
@@ -57,31 +59,26 @@ def feet_air_time(
 
 
 def feet_air_time_positive_biped(
-    env, command_name: str, threshold: float, sensor_cfg: SceneEntityCfg, velocity_threshold: float = 0.05
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    threshold: float,
+    sensor_cfg: SceneEntityCfg,
+    velocity_threshold: float = 0.05,
 ) -> torch.Tensor:
-    """Reward long steps taken by the feet for bipeds.
+    """Reward single-stance time of a biped, up to ``threshold`` [s].
 
-    This function rewards the agent for taking steps up to a specified threshold and also keep one foot at
-    a time in the air.
-
-    If the commands are small (i.e. the agent is not supposed to take a step), then the reward is zero.
+    The reward is zero unless the linear or the yaw command exceeds ``velocity_threshold``.
     """
     contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
-    # compute the reward
     air_time = contact_sensor.data.current_air_time.torch[:, sensor_cfg.body_ids]
     contact_time = contact_sensor.data.current_contact_time.torch[:, sensor_cfg.body_ids]
     in_contact = contact_time > 0.0
     in_mode_time = torch.where(in_contact, contact_time, air_time)
-    single_stance = torch.sum(in_contact.int(), dim=1) == 1
-    reward = torch.min(torch.where(single_stance.unsqueeze(-1), in_mode_time, 0.0), dim=1)[0]
-    reward = torch.clamp(reward, max=threshold)
-    # no reward for zero command
-    # reward *= torch.norm(env.command_manager.get_command(command_name)[:, :2], dim=1) > 0.1
-    linear_norm = torch.norm(env.command_manager.get_command(command_name)[:, :2], dim=1)
-    angular_norm = torch.abs(env.command_manager.get_command(command_name)[:, 2])
-    total_norm = linear_norm + angular_norm
-    reward *= total_norm > velocity_threshold
-    return reward
+    single_stance = in_contact.sum(dim=-1) == 1
+    reward = torch.where(single_stance[:, None], in_mode_time, 0.0).min(dim=-1).values.clamp(max=threshold)
+    command = env.command_manager.get_command(command_name)
+    commanded = (command[:, :2].norm(dim=-1) > velocity_threshold) | (command[:, 2].abs() > velocity_threshold)
+    return reward * commanded
 
 
 def break_contact_penalty(
@@ -182,25 +179,31 @@ stance foot
 
 
 def feet_slide(
-    env, sensor_cfg: SceneEntityCfg, asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"), threshold: float = 1.0
+    env: ManagerBasedRLEnv,
+    sensor_cfg: SceneEntityCfg,
+    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
+    threshold: float = 5.0,
 ) -> torch.Tensor:
-    """Penalize feet sliding.
+    """Penalize horizontal foot speed while the foot is in contact.
 
-    This function penalizes the agent for sliding its feet on the ground. The reward is computed as the
-    norm of the linear velocity of the feet multiplied by a binary contact sensor. This ensures that the
-    agent is penalized only when the feet are in contact with the ground.
+    A foot is in contact when the norm of its contact force exceeds ``threshold`` [N].
     """
-    # Penalize feet sliding
-    contact_sensor: ContactSensor = env.scene.sensors[sensor_cfg.name]
-    contacts = (
-        contact_sensor.data.net_forces_w_history.torch[:, :, sensor_cfg.body_ids, :].norm(dim=-1).max(dim=1)[0]
-        > threshold
-    )
-    asset = env.scene[asset_cfg.name]
+    contact = foot_contact(env, sensor_cfg, threshold=threshold)
+    velocity = env.scene[asset_cfg.name].data.body_lin_vel_w.torch[:, asset_cfg.body_ids, :2]
+    return (torch.linalg.vector_norm(velocity, dim=-1) * contact).sum(dim=-1)
 
-    body_vel = asset.data.body_lin_vel_w.torch[:, asset_cfg.body_ids, :2]
-    reward = torch.sum(body_vel.norm(dim=-1) * contacts, dim=1)
-    return reward
+
+def no_fly(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    sensor_cfg: SceneEntityCfg,
+    velocity_threshold: float = 1.0,
+    threshold: float = 5.0,
+) -> torch.Tensor:
+    """Penalize having no foot in contact while the commanded horizontal speed is below ``velocity_threshold``."""
+    contact = foot_contact(env, sensor_cfg, threshold=threshold)
+    command_speed = torch.linalg.vector_norm(env.command_manager.get_command(command_name)[:, :2], dim=-1)
+    return (contact.sum(dim=-1) < 0.5).float() * (command_speed < velocity_threshold)
 
 
 def foot_force(

@@ -22,6 +22,8 @@ from isaaclab.sensors import ContactSensor
 from isaaclab_tasks.contrib.velocity.config.g1_29dof_rigid.mdp.rewards import stance_foot_angle_penalty
 from isaaclab_tasks.contrib.velocity.config.vel_mdp import compute_standing_contact_penalty
 
+from .observations import foot_contact_hybrid
+
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
 
@@ -109,94 +111,101 @@ def feet_air_time_positive_biped_hybrid(
     command_name: str,
     threshold: float,
     rigid_contact_sensor_cfg: SceneEntityCfg,
-    soft_contact_sensor_name: str = "physics_callback",
     velocity_threshold: float = 0.05,
+    soft_contact_sensor_name: str = "physics_callback",
 ) -> torch.Tensor:
-    """Hybrid biped air time reward selecting timing from the authoritative contact solver.
+    """Reward single-stance time of a biped, up to ``threshold`` [s].
 
-    Uses is_sensor_active (computed from force history in physics_callback) to pick
-    rigid vs. soft solver per foot, avoiding stale zeros from the inactive solver.
+    A foot is in contact while the rigid contact sensor or the soft contact solver reports it: its contact time is
+    the longer of their two timers and its air time the shorter.
+    The reward is zero unless the linear or the yaw command exceeds ``velocity_threshold``.
     """
-    rigid_contact_sensor: ContactSensor = env.scene.sensors[rigid_contact_sensor_cfg.name]
-    soft_contact_sensor = env.action_manager.get_term(soft_contact_sensor_name).contact_solver
-
-    # per-solver timings
-    air_time_rigid = rigid_contact_sensor.data.current_air_time.torch[:, rigid_contact_sensor_cfg.body_ids]
-    air_time_soft = soft_contact_sensor.data.current_air_time
-    contact_time_rigid = rigid_contact_sensor.data.current_contact_time.torch[:, rigid_contact_sensor_cfg.body_ids]
-    contact_time_soft = soft_contact_sensor.data.current_contact_time
-
-    # select timing from the authoritative solver
-    air_time = torch.where(soft_contact_sensor.data.is_sensor_active, air_time_soft, air_time_rigid)
-    contact_time = torch.where(soft_contact_sensor.data.is_sensor_active, contact_time_soft, contact_time_rigid)
-
+    rigid = env.scene[rigid_contact_sensor_cfg.name]
+    soft = env.action_manager.get_term(soft_contact_sensor_name).contact_solver
+    air_time = torch.minimum(
+        soft.data.current_air_time, rigid.data.current_air_time.torch[:, rigid_contact_sensor_cfg.body_ids]
+    )
+    contact_time = torch.maximum(
+        soft.data.current_contact_time, rigid.data.current_contact_time.torch[:, rigid_contact_sensor_cfg.body_ids]
+    )
     in_contact = contact_time > 0.0
     in_mode_time = torch.where(in_contact, contact_time, air_time)
-    single_stance = torch.sum(in_contact.int(), dim=1) == 1
-    reward = torch.min(torch.where(single_stance.unsqueeze(-1), in_mode_time, 0.0), dim=1)[0]
-    reward = torch.clamp(reward, max=threshold)
-
-    linear_norm = torch.norm(env.command_manager.get_command(command_name)[:, :2], dim=1)
-    angular_norm = torch.abs(env.command_manager.get_command(command_name)[:, 2])
-    total_norm = linear_norm + angular_norm
-    reward *= total_norm > velocity_threshold
-
-    return reward
+    single_stance = in_contact.sum(dim=-1) == 1
+    reward = torch.where(single_stance[:, None], in_mode_time, 0.0).min(dim=-1).values.clamp(max=threshold)
+    command = env.command_manager.get_command(command_name)
+    commanded = (command[:, :2].norm(dim=-1) > velocity_threshold) | (command[:, 2].abs() > velocity_threshold)
+    return reward * commanded
 
 
 def feet_slide_hybrid(
     env: ManagerBasedRLEnv,
-    rigid_contact_sensor_cfg: SceneEntityCfg,
-    soft_contact_sensor_name: str = "physics_callback",
-    asset_cfg: SceneEntityCfg = SceneEntityCfg("robot"),
-    rigid_contact_threshold: float = 1.0,
-    soft_contact_threshold: float = 5.0,
-) -> torch.Tensor:
-    """Hybrid feet slide penalty selecting contact from the authoritative solver."""
-    rigid_contact_sensor: ContactSensor = env.scene.sensors[rigid_contact_sensor_cfg.name]
-    soft_contact_sensor = env.action_manager.get_term(soft_contact_sensor_name).contact_solver
-
-    # for contact detection, use latest data
-    rigid_contact = (
-        rigid_contact_sensor.data.net_forces_w.torch[:, rigid_contact_sensor_cfg.body_ids, 2] > rigid_contact_threshold
-    )
-    soft_contact = soft_contact_sensor.data.net_forces_w[:, :, 2] > soft_contact_threshold
-
-    # select contact from authoritative solver
-    contacts = torch.where(soft_contact_sensor.data.is_sensor_active, soft_contact, rigid_contact)
-
-    asset = env.scene[asset_cfg.name]
-    body_vel = asset.data.body_lin_vel_w.torch[:, asset_cfg.body_ids, :2]
-    return torch.sum(body_vel.norm(dim=-1) * contacts, dim=1)
-
-
-def no_fly_hybrid(
-    env: ManagerBasedRLEnv,
+    asset_cfg: SceneEntityCfg,
     rigid_contact_sensor_cfg: SceneEntityCfg,
     soft_contact_sensor_name: str = "physics_callback",
     rigid_contact_threshold: float = 5.0,
     soft_contact_threshold: float = 5.0,
-    command_name: str = "base_velocity",
-    velocity_threshold: float = 1.5,
 ) -> torch.Tensor:
-    """Hybrid no-fly penalty selecting contact from the authoritative solver."""
-    rigid_contact_sensor: ContactSensor = env.scene.sensors[rigid_contact_sensor_cfg.name]
-    soft_contact_sensor = env.action_manager.get_term(soft_contact_sensor_name).contact_solver
+    """Penalize horizontal foot speed while the foot is in contact.
 
-    # for contact detection, use latest data
-    rigid_contact = (
-        rigid_contact_sensor.data.net_forces_w.torch[:, rigid_contact_sensor_cfg.body_ids, 2] > rigid_contact_threshold
+    A foot is in contact when the ground pushes it up by more than the threshold [N]; see
+    :func:`foot_contact_hybrid`.
+    """
+    contact = foot_contact_hybrid(
+        env,
+        rigid_contact_sensor_cfg,
+        soft_contact_sensor_name,
+        rigid_force_threshold=rigid_contact_threshold,
+        soft_force_threshold=soft_contact_threshold,
     )
-    soft_contact = soft_contact_sensor.data.net_forces_w[:, :, 2] > soft_contact_threshold
+    velocity = env.scene[asset_cfg.name].data.body_lin_vel_w.torch[:, asset_cfg.body_ids, :2]
+    return (torch.linalg.vector_norm(velocity, dim=-1) * contact).sum(dim=-1)
 
-    # select contact from authoritative solver
-    is_contact = torch.where(soft_contact_sensor.data.is_sensor_active, soft_contact, rigid_contact)
 
-    linear_norm = torch.norm(env.command_manager.get_command(command_name)[:, :2], dim=1)
-    is_active = (linear_norm < velocity_threshold).float()
+def no_fly_hybrid(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    rigid_contact_sensor_cfg: SceneEntityCfg,
+    velocity_threshold: float = 1.0,
+    soft_contact_sensor_name: str = "physics_callback",
+    rigid_contact_threshold: float = 5.0,
+    soft_contact_threshold: float = 5.0,
+) -> torch.Tensor:
+    """Penalize having no foot in contact while the commanded horizontal speed is below ``velocity_threshold``."""
+    contact = foot_contact_hybrid(
+        env,
+        rigid_contact_sensor_cfg,
+        soft_contact_sensor_name,
+        rigid_force_threshold=rigid_contact_threshold,
+        soft_force_threshold=soft_contact_threshold,
+    )
+    command_speed = torch.linalg.vector_norm(env.command_manager.get_command(command_name)[:, :2], dim=-1)
+    return (contact.sum(dim=-1) < 0.5).float() * (command_speed < velocity_threshold)
 
-    reward = (torch.sum(is_contact, dim=-1) < 0.5).float()
-    return reward * is_active
+
+def stand_still_feet_air_hybrid(
+    env: ManagerBasedRLEnv,
+    command_name: str,
+    rigid_contact_sensor_cfg: SceneEntityCfg,
+    velocity_threshold: float = 0.05,
+    soft_contact_sensor_name: str = "physics_callback",
+    rigid_contact_threshold: float = 5.0,
+    soft_contact_threshold: float = 5.0,
+) -> torch.Tensor:
+    """Number of feet off the ground while neither the linear nor the yaw command exceeds ``velocity_threshold``.
+
+    The command gate is the complement of the one of :func:`feet_air_time_positive_biped_hybrid`, so a robot that
+    keeps stepping in place under a zero command is penalized instead of left unrewarded.
+    """
+    contact = foot_contact_hybrid(
+        env,
+        rigid_contact_sensor_cfg,
+        soft_contact_sensor_name,
+        rigid_force_threshold=rigid_contact_threshold,
+        soft_force_threshold=soft_contact_threshold,
+    )
+    command = env.command_manager.get_command(command_name)
+    standing = (command[:, :2].norm(dim=-1) <= velocity_threshold) & (command[:, 2].abs() <= velocity_threshold)
+    return (1.0 - contact).sum(dim=-1) * standing
 
 
 def reward_soft_landing_hybrid(
@@ -206,9 +215,10 @@ def reward_soft_landing_hybrid(
     command_name: str = "base_velocity",
     command_threshold: float = 0.05,
 ) -> torch.Tensor:
-    """Hybrid soft landing penalty selecting forces from the authoritative solver.
+    """Penalize high impact forces at landing to encourage soft footfalls.
 
-    Penalize high impact forces at landing to encourage soft footfalls.
+    The force on a foot is the sum of the rigid contact sensor's and the soft contact solver's. A foot lands on the
+    step its contact time, the longer of their two timers, starts.
     """
     rigid_contact_sensor: ContactSensor = env.scene.sensors[rigid_contact_sensor_cfg.name]
     soft_contact_sensor = env.action_manager.get_term(soft_contact_sensor_name).contact_solver
@@ -217,18 +227,14 @@ def reward_soft_landing_hybrid(
     rigid_forces = rigid_contact_sensor.data.net_forces_w.torch[:, rigid_contact_sensor_cfg.body_ids, :]  # [B, N, 3]
     soft_forces = soft_contact_sensor.data.net_forces_w  # [B, N, 3]
 
-    # per-solver first_contact
-    rigid_first_contact = rigid_contact_sensor.compute_first_contact(env.step_dt)[
-        :, rigid_contact_sensor_cfg.body_ids
-    ]  # [B, N]
-    soft_first_contact = soft_contact_sensor.compute_first_contact(env.step_dt)  # [B, N]
+    # contact time of each foot over both solvers
+    contact_time = torch.maximum(
+        soft_contact_sensor.data.current_contact_time,
+        rigid_contact_sensor.data.current_contact_time.torch[:, rigid_contact_sensor_cfg.body_ids],
+    )  # [B, N]
 
-    is_soft = soft_contact_sensor.data.is_sensor_active  # [B, N_feet]
-
-    # select forces and first_contact from authoritative solver
-    forces = torch.where(is_soft.unsqueeze(-1), soft_forces, rigid_forces)
-    force_magnitude = torch.norm(forces, dim=-1)  # [B, N]
-    first_contact = torch.where(is_soft, soft_first_contact, rigid_first_contact)
+    force_magnitude = torch.norm(soft_forces + rigid_forces, dim=-1)  # [B, N]
+    first_contact = (contact_time > 0.0) & (contact_time < env.step_dt + 1.0e-8)
     landing_impact = force_magnitude * first_contact.float()  # [B, N]
     cost = torch.sum(landing_impact, dim=1)  # [B]
 
@@ -250,12 +256,12 @@ def _feet_in_contact_hybrid(
     rigid_contact_sensor_cfg: SceneEntityCfg,
     soft_contact_sensor_name: str,
 ) -> torch.Tensor:
-    """Select each foot's stance state from the authoritative contact solver."""
+    """Each foot's stance state: in contact while the rigid contact sensor or the soft contact solver reports it."""
     rigid_sensor = env.scene.sensors[rigid_contact_sensor_cfg.name]
     soft_solver = env.action_manager.get_term(soft_contact_sensor_name).contact_solver
     rigid_contact = rigid_sensor.data.current_contact_time.torch[:, rigid_contact_sensor_cfg.body_ids] > 0.0
     soft_contact = soft_solver.data.current_contact_time > 0.0
-    return torch.where(soft_solver.data.is_sensor_active, soft_contact, rigid_contact)
+    return rigid_contact | soft_contact
 
 
 class stance_foot_angle_penalty_hybrid(stance_foot_angle_penalty):

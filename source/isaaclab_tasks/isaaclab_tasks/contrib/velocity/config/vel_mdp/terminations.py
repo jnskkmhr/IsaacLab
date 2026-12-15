@@ -73,7 +73,9 @@ class ExtremeJointPositionAction(ManagerTermBase):
                 action_ids_tensor = torch.tensor(action_ids, device=self.device, dtype=torch.long)
                 actuator_ids_tensor = torch.tensor(actuator_ids, device=self.device, dtype=torch.long)
                 stiffness[:, action_ids_tensor] = actuator.stiffness[:, actuator_ids_tensor]
-                effort_limit[:, action_ids_tensor] = actuator.effort_limit[:, actuator_ids_tensor]
+                effort_limit[:, action_ids_tensor] = self.asset.data.joint_effort_limits.torch[
+                    :, [action_joint_ids[i] for i in action_ids]
+                ]
 
         if not all(action_covered):
             missing = [

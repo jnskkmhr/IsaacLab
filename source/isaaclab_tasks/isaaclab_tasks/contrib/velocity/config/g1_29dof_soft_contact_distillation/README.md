@@ -1,8 +1,24 @@
 # G1 VAE teacher and TCN student
 
-Separate flat rigid/RFT tasks using compositional PPO. PhysX is the default; append
-`-Newton` to either task ID to use Newton/MJWarp with the same task terms.
-These tasks use analytical RFT foot forces, **not MPM**.
+Flat rigid/RFT walking with a VAE teacher and a TCN student, trained with compositional
+PPO on Newton/MJWarp. Task IDs: `IsaacContrib-Velocity-Flat-G1-29dof-SoftContact-Teacher-Newton`
+and `...-Student-Newton`.
+
+The task is standalone: every term is defined in this package's `env_cfg/`, and nothing is
+inherited from another task. Scene, actions, commands, events, rewards, curriculum,
+terminations and simulation hold the values of the flat PPO task `g1_29dof_soft_contact`
+with its `rft_3d` contact model. Only the observation groups and the runner (networks and
+auxiliary losses) differ from the PPO baseline. When one of the shared values changes in
+the PPO task, change it here as well.
+
+Related tasks:
+
+- `g1_29dof_soft_contact_distillation_adapt`: the same teacher and student with a
+  swing-height target that depends on the ground stiffness.
+- `g1_29dof_soft_contact_distillation_adapt_transform`: the adaptive task with the
+  estimated sinkage, not the stiffness, as terrain label.
+- `g1_29dof_soft_contact_distillation_physx`: the earlier PhysX teacher and student
+  (`...-SoftContact-Teacher` and `...-Student`), with their own task terms.
 
 Reference configurations: teacher run `0jxks0mm` and student run `2uiyzumn` in
 `g1_29dof_soft_vae_teacher` and `g1_29dof_soft_vae_student_tcn` respectively.
@@ -51,36 +67,24 @@ privileged observations are used only for training.
 
 ## Train
 
-Run from `/home/jkamohara/isaac/experiment/ral-gm-loco-lab-3.0`.
-Initialize this checkout's Isaac Sim USD libraries before using PhysX:
+The cluster job `skypilot/distillation.yaml` trains the teacher and then the student on
+4 GPUs. On one machine:
 
 ```bash
-uv sync --locked --extra isaacsim --extra rsl-rl --extra wandb --extra video
-export OMNI_KIT_ACCEPT_EULA=YES
-kit_usd_root=$(uv run --no-sync python -c 'import pathlib,sys; print(next((pathlib.Path(sys.prefix)/"lib/python3.12/site-packages/isaacsim/extscache").glob("omni.usd.libs-*")))')
-python_lib_dir=$(uv run --no-sync python -c 'import sysconfig; print(sysconfig.get_config_var("LIBDIR"))')
-export PYTHONPATH="$kit_usd_root${PYTHONPATH:+:$PYTHONPATH}"
-export LD_LIBRARY_PATH="$kit_usd_root/bin:$python_lib_dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-```
-
-On OSMO, the existing template's `kit_usd=true` option performs this setup.
-The library is pinned to a remote Git commit, so no local editable checkout is needed.
-
-```bash
-uv run --extra isaacsim --extra rsl-rl --with wandb isaaclab train \
+uv run --no-sync isaaclab train \
   --rl_library rsl_rl \
-  --task IsaacContrib-Velocity-Flat-G1-29dof-SoftContact-Teacher \
-  --num_envs 4096 --logger wandb --viz kit --video
+  --task IsaacContrib-Velocity-Flat-G1-29dof-SoftContact-Teacher-Newton \
+  --num_envs 4096 --logger wandb --viz newton_gl --video
 ```
 
 Train the student from a **teacher checkpoint created by this task**:
 
 ```bash
-teacher_checkpoint=/absolute/path/to/teacher/model_27999.pt
-uv run --extra isaacsim --extra rsl-rl --with wandb isaaclab train \
+teacher_checkpoint=/absolute/path/to/teacher/model_19999.pt
+uv run --no-sync isaaclab train \
   --rl_library rsl_rl \
-  --task IsaacContrib-Velocity-Flat-G1-29dof-SoftContact-Student \
-  --num_envs 4096 --logger wandb --viz kit --video \
+  --task IsaacContrib-Velocity-Flat-G1-29dof-SoftContact-Student-Newton \
+  --num_envs 4096 --logger wandb --viz newton_gl --video \
   "agent.networks.teacher_encoder.pretrained_cfg.path=$teacher_checkpoint" \
   "agent.networks.teacher_policy.pretrained_cfg.path=$teacher_checkpoint" \
   "agent.networks.actor.pretrained_cfg.path=$teacher_checkpoint" \
@@ -89,18 +93,16 @@ uv run --extra isaacsim --extra rsl-rl --with wandb isaaclab train \
   "agent.networks.teacher_decoder.pretrained_cfg.path=$teacher_checkpoint"
 ```
 
-For Newton, append `-Newton` to the task and use `--viz newton_gl`. The Newton
-environment records that visualizer; PhysX records Kit. W&B projects default to
-`g1_29dof_soft_vae_teacher` and `g1_29dof_soft_vae_student_tcn`.
+W&B projects default to `g1_29dof_soft_vae_teacher` and `g1_29dof_soft_vae_student_tcn`.
 
 When playing or resuming a **student** checkpoint, disable initial teacher-file loading:
 
 ```bash
-uv run --extra isaacsim --extra rsl-rl --with wandb isaaclab play \
+uv run --no-sync isaaclab play \
   --rl_library rsl_rl \
-  --task IsaacContrib-Velocity-Flat-G1-29dof-SoftContact-Student \
-  --checkpoint /absolute/path/to/student/model_24999.pt \
-  --num_envs 1 --viz kit \
+  --task IsaacContrib-Velocity-Flat-G1-29dof-SoftContact-Student-Newton \
+  --checkpoint /absolute/path/to/student/model_19999.pt \
+  --num_envs 1 --viz newton_gl \
   agent.networks.teacher_encoder.pretrained_cfg=null \
   agent.networks.teacher_policy.pretrained_cfg=null \
   agent.networks.actor.pretrained_cfg=null \

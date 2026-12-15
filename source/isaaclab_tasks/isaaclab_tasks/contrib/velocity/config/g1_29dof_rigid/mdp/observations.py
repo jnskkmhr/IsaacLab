@@ -109,13 +109,10 @@ terrain
 
 
 def terrain_material_parameters(env: ManagerBasedRLEnv) -> torch.Tensor:
-    """Placeholder for the terrain material parameters of the soft-contact task.
+    """Placeholder for the terrain material parameter of the soft-contact task.
 
-    ``g1_29dof_soft`` reports the contact-model stiffness under the feet, which the MPM bed has
-    no single counterpart for: its resistance emerges from the elasto-plastic particle state
-    rather than from a per-foot parameter. The term is kept at the soft-contact shape so that the
-    critic input layout is identical, and it is filled with zeros until a granular stiffness
-    estimate is available.
+    Rigid ground has no terrain material. The term keeps the critic input layout of the soft-contact task and is
+    always zero.
 
     Args:
         env: Environment instance.

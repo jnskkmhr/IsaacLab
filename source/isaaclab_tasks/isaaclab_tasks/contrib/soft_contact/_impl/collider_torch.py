@@ -14,7 +14,7 @@ import math
 
 import torch
 
-from .collider import ColliderCfg, PlaneColliderCfg, BoxColliderCfg, SphereColliderCfg
+from .collider import BoxColliderCfg, ColliderCfg, PlaneColliderCfg, SphereColliderCfg
 
 
 class ColliderTorch:
@@ -114,11 +114,7 @@ class ColliderTorch:
 
         # Expand to (N, B, C, 3)
         self._contact_point_local = (
-            contact_point_offset
-            .unsqueeze(0)
-            .unsqueeze(0)
-            .expand(self._num_envs, self._num_bodies, -1, -1)
-            .clone()
+            contact_point_offset.unsqueeze(0).unsqueeze(0).expand(self._num_envs, self._num_bodies, -1, -1).clone()
         )
 
         # Uniform downward normal
@@ -171,45 +167,81 @@ class ColliderTorch:
         all_nrm = []
 
         # Face 0: -Z (bottom)
-        all_pts.append(torch.stack([
-            x_min + uf * lx, y_min + vf * ly,
-            torch.full_like(uf, z_min),
-        ], dim=-1))
+        all_pts.append(
+            torch.stack(
+                [
+                    x_min + uf * lx,
+                    y_min + vf * ly,
+                    torch.full_like(uf, z_min),
+                ],
+                dim=-1,
+            )
+        )
         all_nrm.append(torch.tensor([0.0, 0.0, -1.0], device=self._device).expand(pts_per_face, -1))
 
         # Face 1: +Z (top)
-        all_pts.append(torch.stack([
-            x_min + uf * lx, y_min + vf * ly,
-            torch.full_like(uf, z_max),
-        ], dim=-1))
+        all_pts.append(
+            torch.stack(
+                [
+                    x_min + uf * lx,
+                    y_min + vf * ly,
+                    torch.full_like(uf, z_max),
+                ],
+                dim=-1,
+            )
+        )
         all_nrm.append(torch.tensor([0.0, 0.0, 1.0], device=self._device).expand(pts_per_face, -1))
 
         # Face 2: -Y (front)
-        all_pts.append(torch.stack([
-            x_min + uf * lx, torch.full_like(uf, y_min),
-            z_min + vf * lz,
-        ], dim=-1))
+        all_pts.append(
+            torch.stack(
+                [
+                    x_min + uf * lx,
+                    torch.full_like(uf, y_min),
+                    z_min + vf * lz,
+                ],
+                dim=-1,
+            )
+        )
         all_nrm.append(torch.tensor([0.0, -1.0, 0.0], device=self._device).expand(pts_per_face, -1))
 
         # Face 3: +Y (back)
-        all_pts.append(torch.stack([
-            x_min + uf * lx, torch.full_like(uf, y_max),
-            z_min + vf * lz,
-        ], dim=-1))
+        all_pts.append(
+            torch.stack(
+                [
+                    x_min + uf * lx,
+                    torch.full_like(uf, y_max),
+                    z_min + vf * lz,
+                ],
+                dim=-1,
+            )
+        )
         all_nrm.append(torch.tensor([0.0, 1.0, 0.0], device=self._device).expand(pts_per_face, -1))
 
         # Face 4: -X (left)
-        all_pts.append(torch.stack([
-            torch.full_like(uf, x_min),
-            y_min + uf * ly, z_min + vf * lz,
-        ], dim=-1))
+        all_pts.append(
+            torch.stack(
+                [
+                    torch.full_like(uf, x_min),
+                    y_min + uf * ly,
+                    z_min + vf * lz,
+                ],
+                dim=-1,
+            )
+        )
         all_nrm.append(torch.tensor([-1.0, 0.0, 0.0], device=self._device).expand(pts_per_face, -1))
 
         # Face 5: +X (right)
-        all_pts.append(torch.stack([
-            torch.full_like(uf, x_max),
-            y_min + uf * ly, z_min + vf * lz,
-        ], dim=-1))
+        all_pts.append(
+            torch.stack(
+                [
+                    torch.full_like(uf, x_max),
+                    y_min + uf * ly,
+                    z_min + vf * lz,
+                ],
+                dim=-1,
+            )
+        )
         all_nrm.append(torch.tensor([1.0, 0.0, 0.0], device=self._device).expand(pts_per_face, -1))
 
         # Concatenate all faces (6*pts_per_face, 3)
@@ -218,15 +250,9 @@ class ColliderTorch:
 
         # Expand to (N, B, C, 3)
         self._contact_point_local = (
-            pts.unsqueeze(0).unsqueeze(0)
-            .expand(self._num_envs, self._num_bodies, -1, -1)
-            .clone()
+            pts.unsqueeze(0).unsqueeze(0).expand(self._num_envs, self._num_bodies, -1, -1).clone()
         )
-        self._normal_dir_local = (
-            nrm.unsqueeze(0).unsqueeze(0)
-            .expand(self._num_envs, self._num_bodies, -1, -1)
-            .clone()
-        )
+        self._normal_dir_local = nrm.unsqueeze(0).unsqueeze(0).expand(self._num_envs, self._num_bodies, -1, -1).clone()
 
     # ------------------------------------------------------------------
     # Sphere collider setup
@@ -240,7 +266,7 @@ class ColliderTorch:
         """
         n_theta, n_phi = cfg.resolution
         self._num_contact_points = n_theta * n_phi
-        self._surface_area = 4.0 * math.pi * cfg.radius ** 2
+        self._surface_area = 4.0 * math.pi * cfg.radius**2
 
         # Uniform dA for sphere
         dA_val = self._surface_area / self._num_contact_points
@@ -257,22 +283,19 @@ class ColliderTorch:
         grid_phi = grid_phi.flatten()
 
         # Outward unit normals
-        nrm = torch.stack([
-            torch.sin(grid_theta) * torch.cos(grid_phi),
-            torch.sin(grid_theta) * torch.sin(grid_phi),
-            torch.cos(grid_theta),
-        ], dim=-1)  # (C, 3)
+        nrm = torch.stack(
+            [
+                torch.sin(grid_theta) * torch.cos(grid_phi),
+                torch.sin(grid_theta) * torch.sin(grid_phi),
+                torch.cos(grid_theta),
+            ],
+            dim=-1,
+        )  # (C, 3)
 
         pts = center + cfg.radius * nrm  # (C, 3)
 
         # Expand to (N, B, C, 3)
         self._contact_point_local = (
-            pts.unsqueeze(0).unsqueeze(0)
-            .expand(self._num_envs, self._num_bodies, -1, -1)
-            .clone()
+            pts.unsqueeze(0).unsqueeze(0).expand(self._num_envs, self._num_bodies, -1, -1).clone()
         )
-        self._normal_dir_local = (
-            nrm.unsqueeze(0).unsqueeze(0)
-            .expand(self._num_envs, self._num_bodies, -1, -1)
-            .clone()
-        )
+        self._normal_dir_local = nrm.unsqueeze(0).unsqueeze(0).expand(self._num_envs, self._num_bodies, -1, -1).clone()

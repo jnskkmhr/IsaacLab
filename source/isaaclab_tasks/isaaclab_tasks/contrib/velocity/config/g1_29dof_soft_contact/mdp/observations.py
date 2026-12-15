@@ -17,6 +17,7 @@ import torch
 import warp as wp
 
 from isaaclab.assets import Articulation
+from isaaclab.envs.mdp import root_quat_w
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.sensors import ContactSensor
 
@@ -42,14 +43,18 @@ def foot_air_time_hybrid(
     soft_contact_sensor_name: str = "physics_callback",
     filter_time: float | None = None,
 ) -> torch.Tensor:
-    """Read authoritative air time, optionally zeroing values above ``filter_time`` [s]."""
+    """Read each foot's air time [s], optionally zeroing values above ``filter_time`` [s].
+
+    A foot is in the air only while neither the rigid contact sensor nor the soft contact solver reports contact,
+    so its air time is the shorter of their two timers.
+    """
     rigid_contact_sensor: ContactSensor = env.scene.sensors[rigid_contact_sensor_cfg.name]
     soft_contact_sensor = env.action_manager.get_term(soft_contact_sensor_name).contact_solver
 
     air_time_rigid = rigid_contact_sensor.data.current_air_time.torch[:, rigid_contact_sensor_cfg.body_ids]
     air_time_soft = soft_contact_sensor.data.current_air_time
 
-    air_time = torch.where(soft_contact_sensor.data.is_sensor_active, air_time_soft, air_time_rigid)
+    air_time = torch.minimum(air_time_soft, air_time_rigid)
     if filter_time is not None:
         air_time = torch.where(air_time > filter_time, 0.0, air_time)
     return air_time
@@ -62,16 +67,19 @@ def foot_contact_hybrid(
     rigid_force_threshold: float = 1.0,
     soft_force_threshold: float = 1.0,
 ) -> torch.Tensor:
-    """Hybrid foot contact observation selecting from the authoritative solver."""
+    """Foot contact state: 1 where the ground pushes the foot up by more than a threshold [N], else 0.
+
+    The upward (world z) force on each foot is read from the rigid contact sensor and from the soft contact solver,
+    and the foot is in contact when either one exceeds its threshold. The upward component leaves out the drag on a
+    foot that moves through soft ground without being supported by it. Neither source is selected over the other,
+    because the soft contact solver also reports a small force on rigid ground.
+    """
     rigid_contact_sensor: ContactSensor = env.scene.sensors[rigid_contact_sensor_cfg.name]
     soft_contact_sensor = env.action_manager.get_term(soft_contact_sensor_name).contact_solver
 
-    rigid_contact_forces = rigid_contact_sensor.data.net_forces_w.torch[:, rigid_contact_sensor_cfg.body_ids, :]
-    soft_contact_forces = soft_contact_sensor.contact_wrench[:, :, :3]
-    rigid_contact = (torch.norm(rigid_contact_forces, dim=-1) > rigid_force_threshold).float()
-    soft_contact = (torch.norm(soft_contact_forces, dim=-1) > soft_force_threshold).float()
-
-    return torch.where(soft_contact_sensor.data.is_sensor_active, soft_contact, rigid_contact)
+    rigid_force_z = rigid_contact_sensor.data.net_forces_w.torch[:, rigid_contact_sensor_cfg.body_ids, 2]
+    soft_force_z = soft_contact_sensor.contact_wrench[:, :, 2]
+    return ((rigid_force_z > rigid_force_threshold) | (soft_force_z > soft_force_threshold)).float()
 
 
 def foot_contact_forces_hybrid(
@@ -82,7 +90,11 @@ def foot_contact_forces_hybrid(
     soft_force_filter_threshold: float = 1.0,
     retain_negative_forces: bool = False,
 ) -> torch.Tensor:
-    """Log-compress authoritative forces, optionally retaining negative components above threshold."""
+    """Log-compress the ground force on each foot, optionally retaining negative components above threshold.
+
+    The force is the sum of the rigid contact sensor's and the soft contact solver's, each without the components
+    below its own threshold [N].
+    """
     rigid_contact_sensor: ContactSensor = env.scene.sensors[rigid_contact_sensor_cfg.name]
     soft_contact_sensor = env.action_manager.get_term(soft_contact_sensor_name).contact_solver
 
@@ -92,20 +104,12 @@ def foot_contact_forces_hybrid(
     )
     soft_contact_forces = soft_contact_sensor.contact_wrench[:, :, :3].clamp(-max_force, max_force)
 
-    is_soft = soft_contact_sensor.data.is_sensor_active  # [B, N_feet]
-
-    forces = torch.where(is_soft.unsqueeze(-1), soft_contact_forces, rigid_contact_forces)
-
-    threshold = (
-        torch.where(is_soft, soft_force_filter_threshold, rigid_force_filter_threshold)
-        .unsqueeze(-1)
-        .expand(-1, -1, 3)
-        .reshape(env.num_envs, -1)
-    )
-    forces = forces.reshape(env.num_envs, -1)
     # Match IsaacLab_GT critic preprocessing: discard negative and sub-threshold components.
-    magnitude = forces.abs() if retain_negative_forces else forces
-    forces = forces * (magnitude > threshold).float()
+    rigid_magnitude = rigid_contact_forces.abs() if retain_negative_forces else rigid_contact_forces
+    soft_magnitude = soft_contact_forces.abs() if retain_negative_forces else soft_contact_forces
+    forces = rigid_contact_forces * (rigid_magnitude > rigid_force_filter_threshold).float()
+    forces = forces + soft_contact_forces * (soft_magnitude > soft_force_filter_threshold).float()
+    forces = forces.clamp(-max_force, max_force).reshape(env.num_envs, -1)
 
     return torch.sign(forces) * torch.log1p(torch.abs(forces))
 
@@ -117,27 +121,17 @@ def foot_contact_forces_raw_hybrid(
     rigid_force_filter_threshold: float = 1.0,
     soft_force_filter_threshold: float = 1.0,
 ) -> torch.Tensor:
-    """Hybrid foot contact forces observation selecting from the authoritative solver."""
+    """Ground force on each foot [N]: the sum of the rigid contact sensor's and the soft contact solver's.
+
+    The two filter thresholds are not applied.
+    """
     rigid_contact_sensor: ContactSensor = env.scene.sensors[rigid_contact_sensor_cfg.name]
     soft_contact_sensor = env.action_manager.get_term(soft_contact_sensor_name).contact_solver
 
     rigid_contact_forces = rigid_contact_sensor.data.net_forces_w.torch[:, rigid_contact_sensor_cfg.body_ids, :]
     soft_contact_forces = soft_contact_sensor.contact_wrench[:, :, :3]
 
-    is_soft = soft_contact_sensor.data.is_sensor_active  # [B, N_feet]
-
-    forces = torch.where(is_soft.unsqueeze(-1), soft_contact_forces, rigid_contact_forces)
-
-    _threshold = (
-        torch.where(is_soft, soft_force_filter_threshold, rigid_force_filter_threshold)
-        .unsqueeze(-1)
-        .expand(-1, -1, 3)
-        .reshape(env.num_envs, -1)
-    )
-    forces = forces.reshape(env.num_envs, -1)
-    # forces = forces * (forces > threshold).float()
-
-    return forces
+    return (rigid_contact_forces + soft_contact_forces).reshape(env.num_envs, -1)
 
 
 _SHAPE_ID_CACHE: dict[tuple[str, str], torch.Tensor] = {}
@@ -151,10 +145,9 @@ def _mean_body_friction(env: ManagerBasedRLEnv, asset: Articulation, asset_cfg: 
     the articulation view instead of the PhysX material buffer (which had separate static and
     dynamic friction columns).
     """
-    from isaaclab_newton.physics.newton_manager import NewtonManager  # noqa: PLC0415
-
     shape_ids = _resolve_shape_ids(env, asset, asset_cfg)
-    friction = wp.to_torch(asset.root_view.get_attribute("shape_material_mu", NewtonManager.get_model())[:, 0])
+    model = env.sim.backend_manager.backend.model
+    friction = wp.to_torch(asset._root_view.get_attribute("shape_material_mu", model)[:, 0])
     return friction[:, shape_ids].mean(dim=-1).to(env.device)
 
 
@@ -187,7 +180,7 @@ def terrain_material_parameters_all_hybrid(
     asset = env.scene[asset_cfg.name]
     soft_contact_sensor = env.action_manager.get_term(soft_contact_sensor_name).contact_solver
 
-    on_soft_ground = soft_contact_sensor.data.is_sensor_active.any(dim=-1).float()
+    on_soft_ground = on_soft_tile(env).float()
 
     mu_rigid = 0.9
     friction_rigid = _mean_body_friction(env, asset, asset_cfg)  # friction of the ankles
@@ -207,6 +200,21 @@ def terrain_material_parameters_all_hybrid(
     return torch.stack([friction_coef, rho_c / rho_c_max, mu_int], dim=-1)
 
 
+def on_soft_tile(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Whether each environment stands on a soft tile; a property of the terrain, not of foot contact.
+
+    Rough terrain alternates rigid and soft columns (odd columns are soft). On flat terrain the soft tiles are
+    the ones sunk below the rigid surface at z=0.
+
+    Returns:
+        Boolean mask of shape ``(num_envs,)``.
+    """
+    terrain = env.scene.terrain
+    if hasattr(terrain, "support_depths"):
+        return terrain.terrain_types % 2 == 1
+    return env.scene.env_origins[:, 2] < -1.0e-3
+
+
 def terrain_material_parameters_hybrid(
     env: ManagerBasedRLEnv,
     asset_cfg: SceneEntityCfg = SceneEntityCfg("robot", body_names=".*_ankle_roll_link"),
@@ -218,7 +226,7 @@ def terrain_material_parameters_hybrid(
     term = env.action_manager.get_term(soft_contact_sensor_name)
     soft_contact_sensor = term.contact_solver
 
-    on_soft_ground = soft_contact_sensor.data.is_sensor_active.any(dim=-1).float()
+    on_soft_ground = on_soft_tile(env).float()
 
     if term.backend in ["2D", "2D-warp", "3D", "3D-warp"]:
         mu_rigid = 0.9
@@ -259,3 +267,14 @@ def terrain_material_parameters_hybrid(
         # return sigma_flat/sigma_cone_rigid
     else:
         raise ValueError(f"Unsupported backend: {term.backend}")
+
+
+def root_quat_wxyz(env, asset_cfg=SceneEntityCfg("robot"), make_quat_unique=False):
+    """Root orientation with the scalar first (wxyz), the layout of the reference policy."""
+    return root_quat_w(env, asset_cfg=asset_cfg, make_quat_unique=make_quat_unique)[..., [3, 0, 1, 2]]
+
+
+def velocity_commands_wxyz(env, command_name):
+    """Linear and yaw-rate commands followed by the target heading quaternion in wxyz order."""
+    command = env.command_manager.get_command(command_name)
+    return torch.cat((command[:, :3], command[:, [6, 3, 4, 5]]), dim=-1)

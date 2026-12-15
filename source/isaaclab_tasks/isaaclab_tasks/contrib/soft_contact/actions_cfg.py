@@ -60,6 +60,11 @@ class PhysicsCallbackActionCfg(ActionTermCfg):
     """Threshold for contact detection (N)."""
     intruder_geometry_cfg: ColliderCfg = MISSING
     """Configuration for the intruder geometry used in soft contact modeling."""
+    material_overrides: dict[str, float | bool] = {}
+    """Values that replace fields of the selected backend's material configuration, for example ``{"kf": 100.0}``.
+
+    A name that the material configuration does not have raises an error.
+    """
     terrain_name: str | None = None
     """Scene terrain queried by the 3D Warp model. None retains the flat surface at world z=0."""
     terrain_ray_height: float = 20.0

@@ -13,7 +13,7 @@ from isaaclab.utils import configclass
 
 from isaaclab_assets import ISAACLAB_ASSETS_DATA_DIR
 
-from .terrain_mesh import TexturedTerrainImporter, WarpTerrainMesh
+from .textured_terrain import TexturedTerrainImporter, WarpTerrainMesh
 
 
 class ContactTerrainImporter(TexturedTerrainImporter):

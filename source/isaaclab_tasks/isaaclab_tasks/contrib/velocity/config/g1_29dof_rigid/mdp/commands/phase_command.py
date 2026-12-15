@@ -107,9 +107,12 @@ class PhaseCommand(CommandTerm):
         Returns swing state in each swing duration.
 
         0 < phase < ds_duration_phase/2 : flight phase
-        flight_duration_phase_running/2 < phase < flight_duration_phase_running/2 + ss_duration_phase_running: left_swing
-        flight_duration_phase_running/2 + ss_duration_phase_running < phase < 3*flight_duration_phase_running/2 + ss_duration_phase_running: flight phase
-        3*flight_duration_phase_running/2 + ss_duration_phase_running < phase < 1 - flight_duration_phase_running/2: right_swing
+        flight_duration_phase_running/2 < phase < flight_duration_phase_running/2 + ss_duration_phase_running:
+            left_swing
+        flight_duration_phase_running/2 + ss_duration_phase_running < phase < 3*flight_duration_phase_running/2 +
+            ss_duration_phase_running: flight phase
+        3*flight_duration_phase_running/2 + ss_duration_phase_running < phase < 1 - flight_duration_phase_running/2:
+            right_swing
         1 - flight_duration_phase_running/2 < phase < 1.0: flight phase
         """
         left_swing = (self.flight_duration_phase_running / 2 < self.phase) & (
@@ -131,7 +134,7 @@ class PhaseCommand(CommandTerm):
         3*ds_duration_phase/2 + ss_duration_phase < phase < 1 - ds_duration_phase/2: right_swing
         1 - ds_duration_phase/2 < phase < 1.0: double support
 
-        or assymetric contact table
+        or asymmetric contact table
         0 < phase < ds_duration_phase: double support
         # ds_duration_phase < phase < ds_duration_phase + ss_duration_phase: left_swing
         # ds_duration_phase + ss_duration_phase < phase < 1 - ds_duration_phase: double support
@@ -370,9 +373,12 @@ class PhaseCommandDSP(PhaseCommandSSP):
         Returns swing state in each swing duration.
 
         0 < phase < ds_duration_phase/2 : flight phase
-        flight_duration_phase_running/2 < phase < flight_duration_phase_running/2 + ss_duration_phase_running: left_swing
-        flight_duration_phase_running/2 + ss_duration_phase_running < phase < 3*flight_duration_phase_running/2 + ss_duration_phase_running: flight phase
-        3*flight_duration_phase_running/2 + ss_duration_phase_running < phase < 1 - flight_duration_phase_running/2: right_swing
+        flight_duration_phase_running/2 < phase < flight_duration_phase_running/2 + ss_duration_phase_running:
+            left_swing
+        flight_duration_phase_running/2 + ss_duration_phase_running < phase < 3*flight_duration_phase_running/2 +
+            ss_duration_phase_running: flight phase
+        3*flight_duration_phase_running/2 + ss_duration_phase_running < phase < 1 - flight_duration_phase_running/2:
+            right_swing
         1 - flight_duration_phase_running/2 < phase < 1.0: flight phase
         """
         left_swing = (self.flight_duration_phase_running / 2 < self.phase) & (
@@ -394,7 +400,7 @@ class PhaseCommandDSP(PhaseCommandSSP):
         3*ds_duration_phase/2 + ss_duration_phase < phase < 1 - ds_duration_phase/2: right_swing
         1 - ds_duration_phase/2 < phase < 1.0: double support
 
-        or assymetric contact table
+        or asymmetric contact table
         0 < phase < ds_duration_phase: double support
         # ds_duration_phase < phase < ds_duration_phase + ss_duration_phase: left_swing
         # ds_duration_phase + ss_duration_phase < phase < 1 - ds_duration_phase: double support

@@ -3,56 +3,19 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
+"""Actions of the soft-contact task: 29-joint position targets and the analytical 3D RFT foot-force callback.
+
+The policy outputs only the mirrored joint-position targets. The RFT callback has no policy action dimensions; it
+applies resistive-force-theory forces to the ankle-roll links from their penetration into the terrain.
+"""
+
 from isaaclab.utils.configclass import configclass
 
-from isaaclab_contrib.mdp import (
-    MirrorActionTermCfg,
-    MirrorJointPositionActionCfg,
-    mirror_identity,
-)
+from isaaclab_contrib.mdp import MirrorActionTermCfg, MirrorJointPositionActionCfg, mirror_identity
 
-from isaaclab_tasks.contrib.soft_contact import (
-    BoxColliderCfg,
-    PhysicsCallbackActionCfg,
-    PlaneColliderCfg,
-    SphereColliderCfg,
-)
+from isaaclab_tasks.contrib.soft_contact import BoxColliderCfg, PhysicsCallbackActionCfg
 from isaaclab_tasks.contrib.velocity.config.g1_29dof_rigid.mdp import symmetry
-
-"""
-collider geometry
-"""
-
-COLLIDER_SHAPE = "box"  # "plane", "sphere"
-
-if COLLIDER_SHAPE == "plane":
-    collider_cfg = PlaneColliderCfg(
-        contact_edge_x=(-0.065, 0.141),
-        contact_edge_y=(-0.0368, 0.0368),
-        contact_edge_z=(-0.03539, 0.0),
-        resolution=(5, 5),
-    )
-elif COLLIDER_SHAPE == "box":
-    collider_cfg = BoxColliderCfg(
-        contact_edge_x=(-0.065, 0.141),
-        contact_edge_y=(-0.0368, 0.0368),
-        contact_edge_z=(-0.03539, 0.0),
-        resolution=(5, 5),
-    )
-elif COLLIDER_SHAPE == "sphere":
-    collider_cfg = SphereColliderCfg(
-        radius=0.05,
-        center=(0.0, 0.0, 0.0),
-        resolution=(8, 8),
-    )
-
-SOFT_CONTACT_THRESHOLD = 40.0
-
-contact_model = "3D-warp"
-# contact_model = "2D-warp"
-# contact_model = "cone-drft"
-# contact_model = "cone-drft-multipoint"
-
+from isaaclab_tasks.utils import PresetCfg
 
 ACTIVE_JOINT = [
     "left_hip_pitch_joint",
@@ -87,11 +50,59 @@ ACTIVE_JOINT = [
 ]
 
 
+CONE_FRICTION_GAIN = 100.0
+"""Tangential force gain ``kf`` of the cone presets, matched to the 2D RFT model (the cone material's own default
+is 10)."""
+
+
 @configclass
-class MirrorPhysicsCallbackActionCfg(PhysicsCallbackActionCfg, MirrorActionTermCfg):
-    """Soft-contact callback with an identity mirror for its empty policy action slice."""
+class MirroredPhysicsCallbackActionCfg(PhysicsCallbackActionCfg, MirrorActionTermCfg):
+    """The RFT callback has zero policy-action dimensions; its empty action is invariant."""
 
     mirror = mirror_identity
+
+
+def _physics_callback(backend: str, **kwargs) -> MirroredPhysicsCallbackActionCfg:
+    """Foot-force callback of one contact model; only the model differs between the presets."""
+    return MirroredPhysicsCallbackActionCfg(
+        asset_name="robot",
+        body_names=[".*_ankle_roll_link"],
+        backend=backend,
+        enable_ema_filter=False,
+        contact_threshold=5.0,
+        contact_data_history_length=10,
+        history_logging_decimation=10,
+        debug_vis=False,
+        intruder_geometry_cfg=BoxColliderCfg(
+            contact_edge_x=(-0.065, 0.141),
+            contact_edge_y=(-0.0368, 0.0368),
+            contact_edge_z=(-0.03539, 0.0),
+            resolution=(5, 5),
+        ),
+        **kwargs,
+    )
+
+
+@configclass
+class G1ContactModelActionCfg(PresetCfg):
+    """Contact model that produces the foot forces, selected with ``presets=NAME``.
+
+    The names match those of ``G1StiffnessEventCfg`` in ``event_cfg.py``, so one ``presets=NAME`` switches the
+    model and its material randomization together. A model changes the dimension of the privileged material
+    observation: one value for the RFT models, four for the cone models.
+    """
+
+    rft_3d = _physics_callback("3D-warp")
+    """Analytical 3D resistive force theory (Warp)."""
+    rft_2d = _physics_callback("2D-warp")
+    """Analytical 2D resistive force theory (Warp)."""
+    cone_drft = _physics_callback("cone-drft", material_overrides={"kf": CONE_FRICTION_GAIN})
+    """Granular jammed-cone model with one contact point per foot."""
+    cone_drft_multipoint = _physics_callback("cone-drft-multipoint", material_overrides={"kf": CONE_FRICTION_GAIN})
+    """Granular jammed-cone model evaluated at every contact point of the foot."""
+    spring_damper = _physics_callback("spring-damper")
+    """Spring-damper density model."""
+    default = rft_3d
 
 
 @configclass
@@ -107,45 +118,14 @@ class G1ActionsCfg:
         use_default_offset=True,
         preserve_order=True,
     )
-
-    """
-    Contact solver.
-    """
-    physics_callback = MirrorPhysicsCallbackActionCfg(
-        asset_name="robot",
-        body_names=[".*_ankle_roll_link"],
-        backend=contact_model,
-        intruder_geometry_cfg=collider_cfg,
-        enable_ema_filter=True,
-        contact_threshold=SOFT_CONTACT_THRESHOLD,
-        debug_vis=False,
-        contact_data_history_length=10,  # logging interval = 0.005*10 = 0.05s, 10 history -> 0.5s
-        history_logging_decimation=10,
-        contact_vis_force_threshold=SOFT_CONTACT_THRESHOLD,
-    )
+    physics_callback = G1ContactModelActionCfg()
 
 
 @configclass
-class G1RoughActionsCfg:
-    """Task-local rough-terrain configuration."""
+class G1RoughActionsCfg(G1ActionsCfg):
+    """Evaluate RFT penetration against the generated rough surface mesh.
 
-    joint_pos = MirrorJointPositionActionCfg(
-        class_type="isaaclab.envs.mdp.actions.joint_actions:JointPositionAction",
-        asset_name="robot",
-        mirror=symmetry.mirror_g1_joints,
-        mirror_params={"joint_names": ACTIVE_JOINT},
-        joint_names=ACTIVE_JOINT,
-        scale=0.25,
-        preserve_order=True,
-    )
-    physics_callback = MirrorPhysicsCallbackActionCfg(
-        asset_name="robot",
-        body_names=[".*_ankle_roll_link"],
-        contact_threshold=5.0,
-        intruder_geometry_cfg=BoxColliderCfg(
-            contact_edge_x=(-0.065, 0.141), contact_edge_y=(-0.0368, 0.0368), contact_edge_z=(-0.03539, 0.0)
-        ),
-        terrain_name="terrain",
-        contact_data_history_length=10,
-        history_logging_decimation=10,
-    )
+    Only the 3D-warp model casts rays against a terrain mesh, so the rough task has no contact-model preset.
+    """
+
+    physics_callback = _physics_callback("3D-warp", terrain_name="terrain")

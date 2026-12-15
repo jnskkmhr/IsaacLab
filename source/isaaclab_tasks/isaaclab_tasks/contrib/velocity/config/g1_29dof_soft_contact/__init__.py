@@ -5,59 +5,14 @@
 
 import gymnasium as gym
 
-from . import agents
-
-##
-# Register Gym environments.
-##
-
-gym.register(
-    id="IsaacContrib-Velocity-Flat-G1-29dof-Soft",
-    entry_point="isaaclab.envs:ManagerBasedRLEnv",
-    disable_env_checker=True,
-    kwargs={
-        "env_cfg_entry_point": f"{__name__}.flat_env_cfg:G1FlatEnvCfg",
-        "rsl_rl_cfg_entry_point": f"{agents.__name__}.compositional_ppo_cfg:G1FlatPPORunnerCfg",
-    },
-)
-
-gym.register(
-    id="IsaacContrib-Velocity-Flat-G1-29dof-Soft-Play",
-    entry_point="isaaclab.envs:ManagerBasedRLEnv",
-    disable_env_checker=True,
-    kwargs={
-        "env_cfg_entry_point": f"{__name__}.flat_env_cfg:G1FlatEnvCfg_PLAY",
-        "rsl_rl_cfg_entry_point": f"{agents.__name__}.compositional_ppo_cfg:G1FlatPPORunnerCfg",
-    },
-)
-
-
-gym.register(
-    id="IsaacContrib-Velocity-Rough-G1-29dof-Soft",
-    entry_point="isaaclab.envs:ManagerBasedRLEnv",
-    disable_env_checker=True,
-    kwargs={
-        "env_cfg_entry_point": f"{__name__}.rough_env_cfg:G1RoughEnvCfg",
-        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rough_benchmark_ppo_cfg:G1RoughPPORunnerCfg",
-    },
-)
-
-gym.register(
-    id="IsaacContrib-Velocity-Rough-G1-29dof-Soft-Play",
-    entry_point="isaaclab.envs:ManagerBasedRLEnv",
-    disable_env_checker=True,
-    kwargs={
-        "env_cfg_entry_point": f"{__name__}.rough_env_cfg:G1RoughEnvCfg_PLAY",
-        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rough_benchmark_ppo_cfg:G1RoughPPORunnerCfg",
-    },
-)
-
-# Descriptive task IDs; retain the existing -Soft IDs for saved run commands.
-for suffix in ("", "-Play"):
-    source = gym.spec("IsaacContrib-Velocity-Rough-G1-29dof-Soft" + suffix)
-    gym.register(
-        id="IsaacContrib-Velocity-Rough-G1-29dof-SoftContact" + suffix,
-        entry_point=source.entry_point,
-        disable_env_checker=True,
-        kwargs=source.kwargs.copy(),
-    )
+for terrain in ("Flat", "Rough"):
+    for suffix, config_suffix in (("", ""), ("-Play", "_PLAY")):
+        gym.register(
+            id=f"IsaacContrib-Velocity-{terrain}-G1-29dof-SoftContact{suffix}",
+            entry_point="isaaclab.envs:ManagerBasedRLEnv",
+            disable_env_checker=True,
+            kwargs={
+                "env_cfg_entry_point": f"{__name__}.{terrain.lower()}_env_cfg:G1{terrain}EnvCfg{config_suffix}",
+                "rsl_rl_cfg_entry_point": f"{__name__}.agents.rsl_rl_ppo_cfg:G1{terrain}PPORunnerCfg",
+            },
+        )

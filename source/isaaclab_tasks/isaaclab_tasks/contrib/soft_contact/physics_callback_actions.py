@@ -38,6 +38,17 @@ if TYPE_CHECKING:
 SUPPORTED_BACKENDS = ["3D-warp", "2D-warp", "spring-damper", "cone-drft", "cone-drft-multipoint"]
 
 
+def _with_overrides(material_cfg, overrides: dict[str, float | bool]):
+    """Replace fields of a material configuration; a name that it does not have is an error."""
+    for name, value in overrides.items():
+        if not hasattr(material_cfg, name):
+            raise ValueError(f"{type(material_cfg).__name__} has no field '{name}' to override.")
+        setattr(material_cfg, name, value)
+    if overrides:
+        print(f"[PhysicsCallbackAction] material overrides: {dict(overrides)}")
+    return material_cfg
+
+
 class PhysicsCallbackAction(ActionTerm):
     cfg: actions_cfg.PhysicsCallbackActionCfg
     """The configuration of the action term."""
@@ -70,7 +81,7 @@ class PhysicsCallbackAction(ActionTerm):
         # get physics backend
         self.backend = self.cfg.backend
         if self.cfg.backend == "2D":
-            material_cfg = GenericMaterialCfg()
+            material_cfg = _with_overrides(GenericMaterialCfg(), self.cfg.material_overrides)
             num_bodies = len(body_ids)
             self.contact_solver = RFT_2D(
                 material_cfg=material_cfg,
@@ -85,7 +96,7 @@ class PhysicsCallbackAction(ActionTerm):
                 history_logging_decimation=self.cfg.history_logging_decimation,
             )
         elif self.cfg.backend == "3D":
-            material_cfg = Material3DRFTCfg()
+            material_cfg = _with_overrides(Material3DRFTCfg(), self.cfg.material_overrides)
             num_bodies = len(body_ids)
             self.contact_solver = RFT_3D(
                 material_cfg=material_cfg,
@@ -100,7 +111,7 @@ class PhysicsCallbackAction(ActionTerm):
                 history_logging_decimation=self.cfg.history_logging_decimation,
             )
         elif self.cfg.backend == "3D-warp":
-            material_cfg = Material3DRFTCfg()
+            material_cfg = _with_overrides(Material3DRFTCfg(), self.cfg.material_overrides)
             num_bodies = len(body_ids)
             terrain_kwargs = {}
             if cfg.terrain_name is not None:
@@ -131,7 +142,7 @@ class PhysicsCallbackAction(ActionTerm):
                 history_logging_decimation=self.cfg.history_logging_decimation,
             )
         elif self.cfg.backend == "2D-warp":
-            material_cfg = GenericMaterialCfg()
+            material_cfg = _with_overrides(GenericMaterialCfg(), self.cfg.material_overrides)
             num_bodies = len(body_ids)
             self.contact_solver = RFT_2D_WARP(
                 material_cfg=material_cfg,
@@ -146,7 +157,7 @@ class PhysicsCallbackAction(ActionTerm):
                 history_logging_decimation=self.cfg.history_logging_decimation,
             )
         elif self.cfg.backend == "spring-damper":
-            material_cfg = DefaultSpringDamperCfg()
+            material_cfg = _with_overrides(DefaultSpringDamperCfg(), self.cfg.material_overrides)
             num_bodies = len(body_ids)
             self.contact_solver = SpringDamper_WARP(
                 material_cfg=material_cfg,
@@ -160,7 +171,7 @@ class PhysicsCallbackAction(ActionTerm):
                 history_logging_decimation=self.cfg.history_logging_decimation,
             )
         elif self.cfg.backend == "cone-drft":
-            material_cfg = DefaultConeDRFTCfg()
+            material_cfg = _with_overrides(DefaultConeDRFTCfg(), self.cfg.material_overrides)
             num_bodies = len(body_ids)
             self.contact_solver = ConeDRFT_WARP(
                 material_cfg=material_cfg,
@@ -175,7 +186,7 @@ class PhysicsCallbackAction(ActionTerm):
                 history_logging_decimation=self.cfg.history_logging_decimation,
             )
         elif self.cfg.backend == "cone-drft-multipoint":
-            material_cfg = DefaultConeDRFTCfg()
+            material_cfg = _with_overrides(DefaultConeDRFTCfg(), self.cfg.material_overrides)
             num_bodies = len(body_ids)
             self.contact_solver = ConeDRFTMultiPoint_WARP(
                 material_cfg=material_cfg,
@@ -270,10 +281,15 @@ class PhysicsCallbackAction(ActionTerm):
         self.contact_wrench = self.contact_solver.contact_wrench
         self.contact_wrench_b = self.contact_solver.contact_wrench_b
 
+        # The contact solver integrates moments about the link origin (the frame the intruder geometry is defined in).
+        # Passing that origin as the force application point lets the composer translate the moment to the body's
+        # center of mass, which is the reference point of the physics engine's external wrench.
         self._asset.permanent_wrench_composer.set_forces_and_torques_index(
-            forces=self.contact_wrench_b[:, :, :3],
-            torques=self.contact_wrench_b[:, :, 3:6],
+            forces=self.contact_wrench[:, :, :3],
+            torques=self.contact_wrench[:, :, 3:6],
+            positions=body_pos,
             body_ids=self._body_ids,
+            is_global=True,
         )
 
         # track if sensor if active or not

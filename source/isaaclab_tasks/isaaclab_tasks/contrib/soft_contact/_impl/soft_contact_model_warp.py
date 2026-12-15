@@ -3,15 +3,12 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-import math
 
 import torch
 import warp as wp
 
+from .collider import Collider, ColliderCfg, PlaneColliderCfg
 
-from .soft_contact_model_data import SoftContactData
-from .material import ConeDRFTCfg, Material3DRFTCfg, MaterialCfg, PoppySeedCPCfg, SpringDamperCfg
-from .collider import Collider, ColliderCfg, PlaneColliderCfg, BoxColliderCfg, SphereColliderCfg
 # from .kernels import (
 #     compute_contact_point_lin_vel_w,
 #     compute_contact_point_pos_w,
@@ -33,17 +30,16 @@ from .collider import Collider, ColliderCfg, PlaneColliderCfg, BoxColliderCfg, S
 #     update_array_with_index,
 #     zero_wrench,
 # )
-
 from .kernels import (
     compute_cone_drft_force,
+    compute_contact_force,
+    compute_contact_force_2d,
     compute_contact_point_lin_vel_w,
     compute_contact_point_pos_w,
     compute_contact_wrench,
     compute_intrusion_angle,
     compute_normal_direction_w,
     compute_r_direction_w,
-    compute_contact_force,
-    compute_contact_force_2d,
     compute_spring_damper_force,
     compute_t_direction_w,
     compute_tilt_angle,
@@ -59,6 +55,8 @@ from .kernels import (
     update_prev_velocity,
     zero_wrench,
 )
+from .material import ConeDRFTCfg, Material3DRFTCfg, MaterialCfg, PoppySeedCPCfg, SpringDamperCfg
+from .soft_contact_model_data import SoftContactData
 
 
 def _resolve_env_ids(env_ids: torch.Tensor | slice | None, num_envs: int, device: torch.device | str) -> torch.Tensor:
@@ -85,6 +83,7 @@ class RFT_3D:
         enable_ema_filter: bool = True,
         terrain_mesh: wp.Mesh | None = None,
         terrain_ray_height: float = 20.0,
+        normal_blend: bool = False,
     ) -> None:
         """
         Soft contact model based on 3D RFT proposed in
@@ -100,8 +99,11 @@ class RFT_3D:
             collider_cfg: collider geometry configuration
             terrain_mesh: world-space material surface mesh; None retains world z=0
             terrain_ray_height: ray start height above each contact point [m]
+            normal_blend: blend the two orientations of a plate whose normal is near vertical (|n_z| < 0.1) so the
+                force is continuous there; False uses the tilt and twist angles of the original implementation
         """
 
+        self.normal_blend = normal_blend
         self.cfg = material_cfg
         self.num_envs = num_envs
         self.num_bodies = num_bodies
@@ -124,7 +126,9 @@ class RFT_3D:
         self.terrain_mesh = terrain_mesh
         self.terrain_ray_height = terrain_ray_height
         self.create_buffers()
-        self.terrain_height = wp.zeros((num_envs, num_bodies * self.num_contact_points), dtype=wp.float32, device=device)
+        self.terrain_height = wp.zeros(
+            (num_envs, num_bodies * self.num_contact_points), dtype=wp.float32, device=device
+        )
         if terrain_mesh is not None and terrain_ray_height <= 0.0:
             raise ValueError("terrain_ray_height must be positive.")
         self.initialize_data()
@@ -284,7 +288,6 @@ class RFT_3D:
         self.torch_t_dir = wp.to_torch(self.t_dir)
         self.torch_v_dir = wp.to_torch(self.v_dir)
 
-
     def initialize_data(self) -> None:
         """
         Initialize soft contact data.
@@ -303,7 +306,9 @@ class RFT_3D:
         self._data.current_air_time = torch.zeros((self.num_envs, self.num_bodies), device=self.device)
         self._data.last_contact_time = torch.zeros((self.num_envs, self.num_bodies), device=self.device)
         self._data.current_contact_time = torch.zeros((self.num_envs, self.num_bodies), device=self.device)
-        self._data.is_sensor_active = torch.zeros((self.num_envs, self.num_bodies), dtype=torch.bool, device=self.device)
+        self._data.is_sensor_active = torch.zeros(
+            (self.num_envs, self.num_bodies), dtype=torch.bool, device=self.device
+        )
 
     """
     properties.
@@ -400,7 +405,11 @@ class RFT_3D:
         wp.launch(
             kernel=update_array_with_index,
             dim=len(env_ids),
-            inputs=[wp.from_torch(env_ids.to(torch.int64), dtype=wp.int64), wp.from_torch(mu_int, dtype=wp.float32), self.mu_int],
+            inputs=[
+                wp.from_torch(env_ids.to(torch.int64), dtype=wp.int64),
+                wp.from_torch(mu_int, dtype=wp.float32),
+                self.mu_int,
+            ],
             device=self.device,
         )
 
@@ -421,7 +430,11 @@ class RFT_3D:
         wp.launch(
             kernel=update_array_with_index,
             dim=len(env_ids),
-            inputs=[wp.from_torch(env_ids.to(torch.int64), dtype=wp.int64), wp.from_torch(rho_c, dtype=wp.float32), self.rho_c],
+            inputs=[
+                wp.from_torch(env_ids.to(torch.int64), dtype=wp.int64),
+                wp.from_torch(rho_c, dtype=wp.float32),
+                self.rho_c,
+            ],
             device=self.device,
         )
 
@@ -537,7 +550,9 @@ class RFT_3D:
             self._history_step_counter += 1
             if self._history_step_counter >= self.history_logging_decimation:
                 self._history_step_counter = 0
-                self._data.net_forces_w_history[env_ids] = self._data.net_forces_w_history[env_ids].roll(shifts=1, dims=1)  # type: ignore
+                self._data.net_forces_w_history[env_ids] = self._data.net_forces_w_history[env_ids].roll(
+                    shifts=1, dims=1
+                )  # type: ignore
                 self._data.net_forces_w_history[env_ids, 0] = self._data.net_forces_w[env_ids]  # type: ignore
 
                 self._data.force_matrix_w_history[env_ids] = self._data.force_matrix_w_history[env_ids].roll(
@@ -694,38 +709,34 @@ class RFT_3D:
                 self.contact_point_pos.reshape((self.num_envs, -1)),
                 self.contact_point_lin_vel.reshape((self.num_envs, -1)),
                 self.contact_point_lin_vel_prev.reshape((self.num_envs, -1)),
-
                 self.contact_point_tilt_angle.reshape((self.num_envs, -1)),
                 self.contact_point_intrusion_angle.reshape((self.num_envs, -1)),
                 self.contact_point_twist_angle.reshape((self.num_envs, -1)),
-
                 self.r_dir.reshape((self.num_envs, -1)),
                 self.t_dir.reshape((self.num_envs, -1)),
                 self.z_dir.reshape((self.num_envs, -1)),
                 self.n_dir.reshape((self.num_envs, -1)),
-
                 self.rho_c,
                 self.mu_int,
                 self.dynamic_friction_coef,
                 self.kf,
-
                 self.coef_1,
                 self.coef_2,
                 self.coef_3,
-
                 self.tau_r,
                 self.c_r,
                 wp.int32(1 if self.enable_ema_filter else 0),
+                wp.int32(1 if self.normal_blend else 0),
                 self.collider.dA,
                 self.num_contact_points,
-
                 self.alpha_unfiltered,
                 self.alpha_filtered,
                 self.resitive_force,
             ],
         )
 
-        # Step5: sum up contact point forces to get net contact force and torque on the body, and transform to body frame
+        # Step5: sum up contact point forces to get net contact force and torque on the body, and transform to body
+        # frame
         # clear contact wrench before atomic add
         wp.launch(
             kernel=zero_wrench,
@@ -800,6 +811,7 @@ class RFT_2D:
         history_logging_decimation: int = 1,
         contact_threshold: float = 10.0,
         enable_ema_filter: bool = True,
+        horizontal_force: str = "coulomb",
     ) -> None:
         """
         Soft contact model based on 2D RFT proposed in
@@ -816,7 +828,13 @@ class RFT_2D:
             history_length: length of history for force tracking
             contact_threshold: force magnitude threshold for contact detection (N)
             enable_ema_filter: whether to apply EMA filter on z-force
+            horizontal_force: ``"coulomb"`` (default, matches the trained policies) for Coulomb friction
+                ``mu * fz`` on the vertical force, or ``"rft"`` for the horizontal stress alpha_x of the 2D RFT
+                (Li et al. 2013). Coulomb is needed for 3D motion since alpha_x is defined only in a vertical plane.
         """
+        if horizontal_force not in ("rft", "coulomb"):
+            raise ValueError(f"horizontal_force must be 'rft' or 'coulomb', got {horizontal_force!r}")
+        self.horizontal_force = horizontal_force
         self.cfg = material_cfg
         self.num_envs = num_envs
         self.num_bodies = num_bodies
@@ -1014,15 +1032,11 @@ class RFT_2D:
 
     @property
     def contact_wrench(self) -> torch.Tensor:
-        return torch.cat(
-            (self.torch_contact_force, self.torch_contact_torque), dim=-1
-        )  # (num_envs, num_bodies, 6)
+        return torch.cat((self.torch_contact_force, self.torch_contact_torque), dim=-1)  # (num_envs, num_bodies, 6)
 
     @property
     def contact_wrench_b(self) -> torch.Tensor:
-        return torch.cat(
-            (self.torch_contact_force_b, self.torch_contact_torque_b), dim=-1
-        )  # (num_envs, num_bodies, 6)
+        return torch.cat((self.torch_contact_force_b, self.torch_contact_torque_b), dim=-1)  # (num_envs, num_bodies, 6)
 
     @property
     def contact_point_wrench(self) -> torch.Tensor:
@@ -1090,7 +1104,11 @@ class RFT_2D:
         wp.launch(
             kernel=update_array_with_index,
             dim=len(env_ids),
-            inputs=[wp.from_torch(env_ids.to(torch.int64), dtype=wp.int64), wp.from_torch(mu_int, dtype=wp.float32), self.mu_int],
+            inputs=[
+                wp.from_torch(env_ids.to(torch.int64), dtype=wp.int64),
+                wp.from_torch(mu_int, dtype=wp.float32),
+                self.mu_int,
+            ],
             device=self.device,
         )
 
@@ -1111,7 +1129,11 @@ class RFT_2D:
         wp.launch(
             kernel=update_array_with_index,
             dim=len(env_ids),
-            inputs=[wp.from_torch(env_ids.to(torch.int64), dtype=wp.int64), wp.from_torch(rho_c, dtype=wp.float32), self.rho_c],
+            inputs=[
+                wp.from_torch(env_ids.to(torch.int64), dtype=wp.int64),
+                wp.from_torch(rho_c, dtype=wp.float32),
+                self.rho_c,
+            ],
             device=self.device,
         )
 
@@ -1302,6 +1324,7 @@ class RFT_2D:
                 self.tau_r,
                 self.c_r,
                 wp.int32(1 if self.enable_ema_filter else 0),
+                wp.int32(1 if self.horizontal_force == "rft" else 0),
                 self.collider.dA,
                 self.num_contact_points,
                 self.resitive_force,
@@ -1537,21 +1560,15 @@ class SpringDamper:
 
     @property
     def contact_wrench(self) -> torch.Tensor:
-        return torch.cat(
-            (self.torch_contact_force, self.torch_contact_torque), dim=-1
-        )
+        return torch.cat((self.torch_contact_force, self.torch_contact_torque), dim=-1)
 
     @property
     def contact_wrench_b(self) -> torch.Tensor:
-        return torch.cat(
-            (self.torch_contact_force_b, self.torch_contact_torque_b), dim=-1
-        )
+        return torch.cat((self.torch_contact_force_b, self.torch_contact_torque_b), dim=-1)
 
     @property
     def contact_point_wrench(self) -> torch.Tensor:
-        return torch.cat(
-            (self.torch_contact_point_force, self.torch_contact_point_torque), dim=-1
-        )
+        return torch.cat((self.torch_contact_point_force, self.torch_contact_point_torque), dim=-1)
 
     @property
     def terrain_friction(self) -> torch.Tensor:
@@ -1609,7 +1626,11 @@ class SpringDamper:
         wp.launch(
             kernel=update_array_with_index,
             dim=len(env_ids),
-            inputs=[wp.from_torch(env_ids.to(torch.int64), dtype=wp.int64), wp.from_torch(b_new, dtype=wp.float32), self.b],
+            inputs=[
+                wp.from_torch(env_ids.to(torch.int64), dtype=wp.int64),
+                wp.from_torch(b_new, dtype=wp.float32),
+                self.b,
+            ],
             device=self.device,
         )
 
@@ -1773,6 +1794,7 @@ class SpringDamper:
     def reset(self, env_ids: torch.Tensor | None = None) -> None:
         pass  # no stateful buffers (no EMA, no prev velocity)
 
+
 class ConeDRFT:
     """
     ConeDRFT (granular jammed-cone) soft contact model (warp backend).
@@ -1886,9 +1908,7 @@ class ConeDRFT:
             (self.num_envs, self.num_bodies, self.num_contact_points), dtype=wp.vec3f, device=self.device
         )
         # previous-step contact-point velocity (accel + EMA velocity-sign test), shape (N, B)
-        self.contact_point_lin_vel_prev = wp.zeros(
-            (self.num_envs, self.num_bodies), dtype=wp.vec3f, device=self.device
-        )
+        self.contact_point_lin_vel_prev = wp.zeros((self.num_envs, self.num_bodies), dtype=wp.vec3f, device=self.device)
 
         # contact forces
         self.contact_point_force = wp.zeros(
@@ -2203,6 +2223,7 @@ class ConeDRFT:
                 wp.float32(self.dt),
                 self.z_max,
                 wp.float32(self.cfg.eps_f),
+                wp.int32(1 if self.cfg.plastic_unloading else 0),
                 self.force_gm,
                 self.force_ema,
                 self.tau_r,
@@ -2275,6 +2296,7 @@ class ConeDRFT:
             device=self.device,
         )
 
+
 class ConeDRFTMultiPoint:
     """
     ConeDRFT variant with multiple contact points distributed across the footprint.
@@ -2313,9 +2335,7 @@ class ConeDRFTMultiPoint:
 
         # Build collider and reuse its contact points for ConeDRFT grid
         self.collider = Collider(collider_cfg, num_envs, num_bodies, device)
-        self.contact_points_local, self.r_h_per_point = (
-            self.collider.get_cone_grid_points()
-        )
+        self.contact_points_local, self.r_h_per_point = self.collider.get_cone_grid_points()
         self.num_contact_points = len(self.contact_points_local)
 
         self.enable_ema = bool(self.cfg.enable_ema_filter if enable_ema_filter is None else enable_ema_filter)
@@ -2419,10 +2439,18 @@ class ConeDRFTMultiPoint:
         self.phi = wp.full(self.num_envs, self.cfg.phi, dtype=wp.float32, device=self.device)
 
         # stateful buffers per contact point, shape (N, B, num_contact_points)
-        self.z_max = wp.zeros((self.num_envs, self.num_bodies, self.num_contact_points), dtype=wp.float32, device=self.device)
-        self.force_gm = wp.zeros((self.num_envs, self.num_bodies, self.num_contact_points), dtype=wp.float32, device=self.device)
-        self.force_ema = wp.zeros((self.num_envs, self.num_bodies, self.num_contact_points), dtype=wp.float32, device=self.device)
-        self.tau_r = wp.zeros((self.num_envs, self.num_bodies, self.num_contact_points), dtype=wp.float32, device=self.device)
+        self.z_max = wp.zeros(
+            (self.num_envs, self.num_bodies, self.num_contact_points), dtype=wp.float32, device=self.device
+        )
+        self.force_gm = wp.zeros(
+            (self.num_envs, self.num_bodies, self.num_contact_points), dtype=wp.float32, device=self.device
+        )
+        self.force_ema = wp.zeros(
+            (self.num_envs, self.num_bodies, self.num_contact_points), dtype=wp.float32, device=self.device
+        )
+        self.tau_r = wp.zeros(
+            (self.num_envs, self.num_bodies, self.num_contact_points), dtype=wp.float32, device=self.device
+        )
 
         # timestamps
         self._timestamp = torch.zeros(self.num_envs, dtype=torch.float32, device=self.device)
@@ -2701,6 +2729,7 @@ class ConeDRFTMultiPoint:
                 wp.float32(self.dt),
                 self.z_max.reshape((self.num_envs, -1)),
                 wp.float32(self.cfg.eps_f),
+                wp.int32(1 if self.cfg.plastic_unloading else 0),
                 self.force_gm.reshape((self.num_envs, -1)),
                 self.force_ema.reshape((self.num_envs, -1)),
                 self.tau_r.reshape((self.num_envs, -1)),
@@ -2715,7 +2744,10 @@ class ConeDRFTMultiPoint:
         wp.launch(
             kernel=update_prev_velocity,
             dim=(self.num_envs, self.num_bodies * self.num_contact_points),
-            inputs=[self.contact_point_lin_vel.reshape((self.num_envs, -1)), self.contact_point_lin_vel_prev.reshape((self.num_envs, -1))],
+            inputs=[
+                self.contact_point_lin_vel.reshape((self.num_envs, -1)),
+                self.contact_point_lin_vel_prev.reshape((self.num_envs, -1)),
+            ],
             device=self.device,
         )
 

@@ -25,8 +25,11 @@ __all__ = [
     "feet_slide_hybrid",
     "feet_trailing_distance_l2_hybrid",
     "no_fly_hybrid",
+    "root_quat_wxyz",
+    "velocity_commands_wxyz",
     "reward_feet_pitch_contact_hybrid",
     "reward_soft_landing_hybrid",
+    "stand_still_feet_air_hybrid",
     "CurriculumSoftTerrain",
     "RigidPatch",
     "SoftTerrain",
@@ -48,7 +51,9 @@ from .observations import (
     foot_contact_forces_raw_hybrid,
     foot_contact_hybrid,
     terrain_material_parameters_all_hybrid,
+    root_quat_wxyz,
     terrain_material_parameters_hybrid,
+    velocity_commands_wxyz,
 )
 from .rewards import (
     break_contact_penalty_hybrid,
@@ -59,6 +64,7 @@ from .rewards import (
     no_fly_hybrid,
     reward_feet_pitch_contact_hybrid,
     reward_soft_landing_hybrid,
+    stand_still_feet_air_hybrid,
 )
 from .terrain import CurriculumSoftTerrain, RigidPatch, SoftTerrain, SoftTerrainVisual
 

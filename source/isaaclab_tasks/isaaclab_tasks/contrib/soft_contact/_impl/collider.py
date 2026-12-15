@@ -320,7 +320,7 @@ class Collider:
         # Box collider face ordering: -Z, +Z, -Y, +Y, -X, +X
         # Bottom face is -Z (face index 0), spanning points [0:nx*ny]
         contact_points_np = self._contact_point_local[0, 0].numpy()  # (6*nx*ny, 3)
-        bottom_face_points = contact_points_np[:nx * ny]  # Only -Z face
+        bottom_face_points = contact_points_np[: nx * ny]  # Only -Z face
         contact_points = [tuple(pt) for pt in bottom_face_points]
 
         # Compute hydraulic radius from point spacing
@@ -371,9 +371,7 @@ class Collider:
         ax, ay, az = cfg.axis
         norm = math.sqrt(ax * ax + ay * ay + az * az)
         if abs(az) / norm < 1.0 - 1e-6:
-            raise ValueError(
-                f"ConeDRFT supports only vertical (Z-axis) cylinders, got axis: {cfg.axis}"
-            )
+            raise ValueError(f"ConeDRFT supports only vertical (Z-axis) cylinders, got axis: {cfg.axis}")
         return az
 
     # ------------------------------------------------------------------
@@ -398,9 +396,7 @@ class Collider:
 
         # Uniform dA for a single face
         dA_val = self._surface_area / self._num_contact_points
-        self._dA = wp.full(
-            (self._num_contact_points,), dA_val, dtype=wp.float32, device=self._device
-        )
+        self._dA = wp.full((self._num_contact_points,), dA_val, dtype=wp.float32, device=self._device)
 
         # Allocate warp arrays
         self._contact_point_local = wp.zeros(
@@ -415,19 +411,11 @@ class Collider:
         )
 
         # Flat 1D arrays for the kernel to write into
-        contact_pts_flat = wp.zeros(
-            (self._num_contact_points,), dtype=wp.vec3f, device=self._device
-        )
-        contact_nrm_flat = wp.zeros(
-            (self._num_contact_points,), dtype=wp.vec3f, device=self._device
-        )
+        contact_pts_flat = wp.zeros((self._num_contact_points,), dtype=wp.vec3f, device=self._device)
+        contact_nrm_flat = wp.zeros((self._num_contact_points,), dtype=wp.vec3f, device=self._device)
 
-        edge_x = wp.vec2f(
-            (wp.float32(cfg.contact_edge_x[0]), wp.float32(cfg.contact_edge_x[1]))
-        )
-        edge_y = wp.vec2f(
-            (wp.float32(cfg.contact_edge_y[0]), wp.float32(cfg.contact_edge_y[1]))
-        )
+        edge_x = wp.vec2f((wp.float32(cfg.contact_edge_x[0]), wp.float32(cfg.contact_edge_x[1])))
+        edge_y = wp.vec2f((wp.float32(cfg.contact_edge_y[0]), wp.float32(cfg.contact_edge_y[1])))
 
         wp.launch(
             kernel=plane_contact_points,
@@ -471,12 +459,12 @@ class Collider:
 
         # Per-face areas
         face_areas = [
-            lx * ly,   # -Z
-            lx * ly,   # +Z
-            lx * lz,   # -Y
-            lx * lz,   # +Y
-            ly * lz,   # -X
-            ly * lz,   # +X
+            lx * ly,  # -Z
+            lx * ly,  # +Z
+            lx * lz,  # -Y
+            lx * lz,  # +Y
+            ly * lz,  # -X
+            ly * lz,  # +X
         ]
         dA_list = []
         pts_per_face = nx * ny
@@ -497,22 +485,12 @@ class Collider:
         )
 
         # Flat 1D arrays for the kernel to write into
-        contact_pts_flat = wp.zeros(
-            (self._num_contact_points,), dtype=wp.vec3f, device=self._device
-        )
-        contact_nrm_flat = wp.zeros(
-            (self._num_contact_points,), dtype=wp.vec3f, device=self._device
-        )
+        contact_pts_flat = wp.zeros((self._num_contact_points,), dtype=wp.vec3f, device=self._device)
+        contact_nrm_flat = wp.zeros((self._num_contact_points,), dtype=wp.vec3f, device=self._device)
 
-        edge_x = wp.vec2f(
-            (wp.float32(cfg.contact_edge_x[0]), wp.float32(cfg.contact_edge_x[1]))
-        )
-        edge_y = wp.vec2f(
-            (wp.float32(cfg.contact_edge_y[0]), wp.float32(cfg.contact_edge_y[1]))
-        )
-        edge_z = wp.vec2f(
-            (wp.float32(cfg.contact_edge_z[0]), wp.float32(cfg.contact_edge_z[1]))
-        )
+        edge_x = wp.vec2f((wp.float32(cfg.contact_edge_x[0]), wp.float32(cfg.contact_edge_x[1])))
+        edge_y = wp.vec2f((wp.float32(cfg.contact_edge_y[0]), wp.float32(cfg.contact_edge_y[1])))
+        edge_z = wp.vec2f((wp.float32(cfg.contact_edge_z[0]), wp.float32(cfg.contact_edge_z[1])))
 
         wp.launch(
             kernel=box_contact_points,
@@ -550,7 +528,7 @@ class Collider:
         self._num_contact_points = 3 * n_a * n_phi
 
         lateral_area = 2.0 * math.pi * cfg.radius * cfg.height
-        cap_area = math.pi * cfg.radius ** 2
+        cap_area = math.pi * cfg.radius**2
         self._surface_area = lateral_area + 2.0 * cap_area
 
         # Per-point areas: uniform on the lateral wall; exact annulus areas
@@ -559,7 +537,7 @@ class Collider:
         dA_list = [lateral_area / (n_a * n_phi)] * (n_a * n_phi)
         cap_dA = []
         for i in range(n_a):
-            ring_area = cap_area * ((i + 1) ** 2 - i ** 2) / (n_a ** 2)
+            ring_area = cap_area * ((i + 1) ** 2 - i**2) / (n_a**2)
             cap_dA.extend([ring_area / n_phi] * n_phi)
         dA_list.extend(cap_dA * 2)  # -Z and +Z caps
         self._dA = wp.array(dA_list, dtype=wp.float32, device=self._device)
@@ -577,12 +555,8 @@ class Collider:
         )
 
         # Flat 1D arrays for the kernel
-        contact_pts_flat = wp.zeros(
-            (self._num_contact_points,), dtype=wp.vec3f, device=self._device
-        )
-        contact_nrm_flat = wp.zeros(
-            (self._num_contact_points,), dtype=wp.vec3f, device=self._device
-        )
+        contact_pts_flat = wp.zeros((self._num_contact_points,), dtype=wp.vec3f, device=self._device)
+        contact_nrm_flat = wp.zeros((self._num_contact_points,), dtype=wp.vec3f, device=self._device)
 
         center = wp.vec3f(
             wp.float32(cfg.center[0]),
@@ -634,13 +608,11 @@ class Collider:
         """
         n_theta, n_phi = cfg.resolution
         self._num_contact_points = n_theta * n_phi
-        self._surface_area = 4.0 * math.pi * cfg.radius ** 2
+        self._surface_area = 4.0 * math.pi * cfg.radius**2
 
         # Uniform dA for sphere
         dA_val = self._surface_area / self._num_contact_points
-        self._dA = wp.full(
-            (self._num_contact_points,), dA_val, dtype=wp.float32, device=self._device
-        )
+        self._dA = wp.full((self._num_contact_points,), dA_val, dtype=wp.float32, device=self._device)
 
         # Allocate expanded warp arrays
         self._contact_point_local = wp.zeros(
@@ -655,12 +627,8 @@ class Collider:
         )
 
         # Flat 1D arrays for the kernel
-        contact_pts_flat = wp.zeros(
-            (self._num_contact_points,), dtype=wp.vec3f, device=self._device
-        )
-        contact_nrm_flat = wp.zeros(
-            (self._num_contact_points,), dtype=wp.vec3f, device=self._device
-        )
+        contact_pts_flat = wp.zeros((self._num_contact_points,), dtype=wp.vec3f, device=self._device)
+        contact_nrm_flat = wp.zeros((self._num_contact_points,), dtype=wp.vec3f, device=self._device)
 
         center = wp.vec3f(
             wp.float32(cfg.center[0]),

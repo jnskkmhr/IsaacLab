@@ -42,12 +42,28 @@ def randomize_terrain_friction(
             env.extras["log"]["Events/terrain_friction"] = friction_samples.mean()
 
 
+_CONE_BACKENDS = ("cone-drft", "cone-drft-multipoint")
+
+
+def _contact_backend(env: ManagerBasedEnv, contact_solver_name: str) -> str:
+    return env.action_manager.get_term(contact_solver_name).backend
+
+
 def randomize_terrain_stiffness(
     env: ManagerBasedEnv,
     env_ids: Sequence[int] | slice,
     stiffness_range: tuple[float, float],
     contact_solver_name: str = "physics_callback",
 ) -> None:
+    """Randomize the single stiffness parameter of the RFT models (internal friction) or the spring-damper (k).
+
+    Raises:
+        ValueError: If the contact model is a cone model, whose stiffness has two parameters; use
+            :func:`randomize_cone_model_terrain_stiffness`. Without the check a range meant for RFT would set the
+            cone's resistive stress to a value of order one.
+    """
+    if (backend := _contact_backend(env, contact_solver_name)) in _CONE_BACKENDS:
+        raise ValueError(f"Contact model {backend!r} has two stiffness parameters; use the cone stiffness event.")
     # extract the used quantities (to enable type-hinting)
     contact_solver = env.action_manager.get_term(contact_solver_name).contact_solver
     stiffness_samples = math_utils.sample_uniform(
@@ -66,6 +82,13 @@ def randomize_cone_model_terrain_stiffness(
     sigma_cone_range: tuple[float, float],
     contact_solver_name: str = "physics_callback",
 ) -> None:
+    """Randomize the flat and conical resistive stress [N/m^3] of the cone models.
+
+    Raises:
+        ValueError: If the contact model is not a cone model.
+    """
+    if (backend := _contact_backend(env, contact_solver_name)) not in _CONE_BACKENDS:
+        raise ValueError(f"Contact model {backend!r} has no sigma_flat/sigma_cone; use the stiffness event.")
     # extract the used quantities (to enable type-hinting)
     contact_solver = env.action_manager.get_term(contact_solver_name).contact_solver  # type: ignore
     sigma_flat_samples = math_utils.sample_uniform(

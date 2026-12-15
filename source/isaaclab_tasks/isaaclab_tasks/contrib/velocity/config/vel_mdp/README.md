@@ -77,6 +77,7 @@ For other action types, combine the concrete action config with
 ```python
 from isaaclab.utils.configclass import configclass
 
+
 @configclass
 class MirroredCustomActionCfg(CustomActionCfg, mdp.MirrorActionTermCfg):
     pass

@@ -14,6 +14,8 @@ from compositional_rsl_rl.runner import CompositionalRunnerCfg
 
 from isaaclab.utils import configclass
 
+from isaaclab_contrib.mdp import compute_mirrored_states
+
 
 @configclass
 class TeacherNetworksCfg(NetworkCfg):
@@ -49,10 +51,32 @@ class G1TeacherRunnerCfg(CompositionalRunnerCfg):
     networks = TeacherNetworksCfg()
     loss = TeacherLossesCfg()
     env_interface = EnvInterfaceCfg(restore_terrain=True)
-    algorithm = CompositionalPPOAlgorithmCfg(entropy_coef=0.005)
+    compute_final_obs: bool = (
+        False  # read by the Isaac Lab RSL-RL entrypoint; the compositional runner does not define it
+    )
+    algorithm = CompositionalPPOAlgorithmCfg(
+        value_loss_coef=1.0,
+        use_clipped_value_loss=True,
+        clip_param=0.2,
+        entropy_coef=0.005,
+        num_learning_epochs=5,
+        num_mini_batches=4,
+        learning_rate=1.0e-3,
+        schedule="adaptive",
+        gamma=0.99,
+        lam=0.95,
+        desired_kl=0.01,
+        max_grad_norm=1.0,
+        symmetry_cfg={
+            "use_data_augmentation": True,
+            "use_mirror_loss": True,
+            "mirror_loss_coeff": 0.1,
+            "data_augmentation_func": compute_mirrored_states,
+        },
+    )
     num_steps_per_env = 24
-    max_iterations = 28000
-    save_interval = 1000
+    max_iterations = 20_000
+    save_interval = 500
     experiment_name = "g1_29dof_soft_vae_teacher"
     wandb_project = "g1_29dof_soft_vae_teacher"
     logger = "wandb"
@@ -60,6 +84,10 @@ class G1TeacherRunnerCfg(CompositionalRunnerCfg):
 
 @configclass
 class StudentNetworksCfg(NetworkCfg):
+    """
+    student networks
+    """
+
     student_encoder = TCNNetworkCfg(input=["student_history"], output_dim=64, hidden_dims=[256, 128])
     actor = ActorHeadCfg(
         input=["policy", "student_encoder"],
@@ -72,6 +100,10 @@ class StudentNetworksCfg(NetworkCfg):
         hidden_dims=[512, 256, 128],
         pretrained_cfg={"path": "", "state_dict_key": "network_state_dict", "prefix": "terms.critic."},
     )
+
+    """
+    teacher networks
+    """
     teacher_encoder = VAEEncoderNetworkCfg(
         input=["teacher_history", "dynamics_privileged", "terrain_privileged"],
         output_dim=128,
@@ -123,9 +155,31 @@ class G1StudentRunnerCfg(CompositionalRunnerCfg):
     networks = StudentNetworksCfg()
     loss = StudentLossesCfg()
     env_interface = EnvInterfaceCfg(restore_terrain=True)
-    algorithm = CompositionalPPOAlgorithmCfg(entropy_coef=0.005)
+    compute_final_obs: bool = (
+        False  # read by the Isaac Lab RSL-RL entrypoint; the compositional runner does not define it
+    )
+    algorithm = CompositionalPPOAlgorithmCfg(
+        value_loss_coef=1.0,
+        use_clipped_value_loss=True,
+        clip_param=0.2,
+        entropy_coef=0.005,
+        num_learning_epochs=5,
+        num_mini_batches=4,
+        learning_rate=1.0e-3,
+        schedule="adaptive",
+        gamma=0.99,
+        lam=0.95,
+        desired_kl=0.01,
+        max_grad_norm=1.0,
+        symmetry_cfg={
+            "use_data_augmentation": True,
+            "use_mirror_loss": True,
+            "mirror_loss_coeff": 0.1,
+            "data_augmentation_func": compute_mirrored_states,
+        },
+    )
     num_steps_per_env = 24
-    max_iterations = 25000
+    max_iterations = 20_000
     save_interval = 1000
     experiment_name = "g1_29dof_soft_vae_student_tcn"
     wandb_project = "g1_29dof_soft_vae_student_tcn"

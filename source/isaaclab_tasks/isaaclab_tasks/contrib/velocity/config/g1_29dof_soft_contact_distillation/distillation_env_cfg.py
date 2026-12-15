@@ -3,24 +3,22 @@
 #
 # SPDX-License-Identifier: BSD-3-Clause
 
-from isaaclab_physx.sim.spawners.materials import PhysxRigidBodyMaterialCfg
-from isaaclab_visualizers.kit import KitVisualizerCfg
-from isaaclab_visualizers.newton import NewtonGLVisualizerCfg, NewtonRTXVisualizerCfg
-
 from isaaclab.envs import ManagerBasedRLEnvCfg
 from isaaclab.envs.utils.video_recorder_cfg import VideoRecorderCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.utils import configclass
+from isaaclab.visualizers import VisualizerCfg
+from isaaclab.visualizers.visualizer_cfg import TrackingCameraCfg, WindowCfg
 
 from .env_cfg.action_cfg import G1ActionsCfg
 from .env_cfg.commands_cfg import G1CommandsCfg
 from .env_cfg.curriculum_cfg import G1CurriculumCfg
 from .env_cfg.event_cfg import G1EventCfg
 from .env_cfg.observation_cfg import G1StudentObservationsCfg, G1TeacherObservationsCfg
-from .env_cfg.physics_cfg import G1NewtonPhysicsCfg, G1PhysicsCfg
+from .env_cfg.physics_cfg import G1PhysicsCfg
 from .env_cfg.reward_cfg import G1RewardsCfg
 from .env_cfg.scene_cfg import G1SceneCfg
-from .env_cfg.terminations_cfg import G1TerminationsCfg
+from .env_cfg.termination_cfg import G1TerminationsCfg
 
 
 @configclass
@@ -33,7 +31,8 @@ class G1TeacherEnvCfg(ManagerBasedRLEnvCfg):
     rewards = G1RewardsCfg()
     curriculum = G1CurriculumCfg()
     terminations = G1TerminationsCfg()
-    video_recorders = [VideoRecorderCfg(source="visualizer:kit", video_length=200, video_interval=2000)]
+    video_recorders = [VideoRecorderCfg(source="viz:newton_gl:tracking", video_length=200, video_interval=2000)]
+    seed = 42
     decimation = 4
     episode_length_s = 20.0
     sim = SimulationCfg(
@@ -41,62 +40,19 @@ class G1TeacherEnvCfg(ManagerBasedRLEnvCfg):
         render_interval=4,
         physics=G1PhysicsCfg(),
         visualizer_cfgs=[
-            KitVisualizerCfg(
+            # One shared view; the backend is chosen on the command line (``--viz newton_gl`` or ``newton_rtx``).
+            VisualizerCfg(
                 headless=True,
-                eye=(4.0, -4.0, 3.0),
-                lookat=(0.0, 0.0, 0.0),
-                origin_type="asset",
-                origin_track_path="robot",
-            )
+                window=WindowCfg(size=(1280, 720), fps=30.0),
+                focal_length=12.0,
+                streaming_view=False,
+                # Follow the robot of the middle environment at 3 m diagonal offset instead of a fixed world view.
+                cameras=[TrackingCameraCfg(track_path="robot", eye=(2.5, -2.5, 1.5), lookat=(0.0, 0.0, 0.5))],
+            ),
         ],
-        physics_material=PhysxRigidBodyMaterialCfg(
-            static_friction=1.0,
-            dynamic_friction=1.0,
-            friction_combine_mode="multiply",
-            restitution_combine_mode="multiply",
-        ),
     )
 
 
 @configclass
 class G1StudentEnvCfg(G1TeacherEnvCfg):
-    observations = G1StudentObservationsCfg()
-
-
-@configclass
-class G1NewtonTeacherEnvCfg(G1TeacherEnvCfg):
-    sim = SimulationCfg(
-        dt=0.005,
-        render_interval=4,
-        physics=G1NewtonPhysicsCfg(),
-        physics_material=PhysxRigidBodyMaterialCfg(
-            static_friction=1.0,
-            dynamic_friction=1.0,
-            friction_combine_mode="multiply",
-            restitution_combine_mode="multiply",
-        ),
-        visualizer_cfgs=[
-            NewtonGLVisualizerCfg(
-                headless=True,
-                eye=(4.0, -4.0, 3.0),
-                lookat=(0.0, 0.0, 0.0),
-                origin_type="asset",
-                origin_track_path="robot",
-                streaming_view=False,
-            ),
-            NewtonRTXVisualizerCfg(
-                headless=True,
-                eye=(4.0, -4.0, 3.0),
-                lookat=(0.0, 0.0, 0.0),
-                origin_type="asset",
-                origin_track_path="robot",
-                streaming_view=False,
-            ),
-        ],
-    )
-    video_recorders = [VideoRecorderCfg(source="visualizer:newton_gl", video_length=200, video_interval=2000)]
-
-
-@configclass
-class G1NewtonStudentEnvCfg(G1NewtonTeacherEnvCfg):
     observations = G1StudentObservationsCfg()
